@@ -149,6 +149,17 @@ BaseCache::~BaseCache()
 }
 
 void
+BaseCache::resetStats()
+{
+    ClockedObject::resetStats();
+
+    ucvaOutstandingPrefetchMshrs = 0;
+    ucvaEvictedUnusedPrefetches.clear();
+    tags->forEachBlk([](CacheBlk &blk) { blk.clearUcvaMetadata(); });
+    tempBlock->clearUcvaMetadata();
+}
+
+void
 BaseCache::CacheResponsePort::setBlocked()
 {
     assert(!blocked);
@@ -243,8 +254,7 @@ BaseCache::recordUcvaDemandTouch(PacketPtr pkt, CacheBlk *blk)
 
     stats.ucvaDemandTouches++;
     if (!blk->ucvaDemandTouched()) {
-        if (blk->wasPrefetched() ||
-            blk->ucvaSourceClass() == CacheBlk::UcvaHardwarePrefetchFill) {
+        if (blk->ucvaSourceClass() == CacheBlk::UcvaHardwarePrefetchFill) {
             stats.ucvaUsefulPrefetchTouches++;
         }
         blk->markUcvaDemandTouched();
@@ -354,8 +364,9 @@ BaseCache::recordUcvaMshrDeallocation(MSHR *mshr)
 
     const auto *target = mshr->getTarget();
     if (target->pkt && target->pkt->cmd == MemCmd::HardPFReq) {
-        assert(ucvaOutstandingPrefetchMshrs > 0);
-        ucvaOutstandingPrefetchMshrs--;
+        if (ucvaOutstandingPrefetchMshrs > 0) {
+            ucvaOutstandingPrefetchMshrs--;
+        }
     }
 }
 

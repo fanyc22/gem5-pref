@@ -1210,6 +1210,8 @@ class BaseCache : public ClockedObject
     /** Registers probes. */
     void regProbePoints() override;
 
+    void resetStats() override;
+
   public:
     BaseCache(const BaseCacheParams &p, unsigned blk_size);
     ~BaseCache();
