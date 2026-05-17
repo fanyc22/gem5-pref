@@ -267,19 +267,28 @@ BaseCache::recordUcvaDemandMiss(PacketPtr pkt)
 }
 
 void
-BaseCache::recordUcvaFill(PacketPtr pkt, CacheBlk *blk)
+BaseCache::recordUcvaFill(PacketPtr pkt, CacheBlk *blk, MSHR *mshr)
 {
     if (!pkt || !blk || !blk->isValid()) {
         return;
     }
 
-    if (pkt->cmd.isHWPrefetch()) {
+    const auto *target = (mshr && mshr->hasTargets()) ? mshr->getTarget() :
+        nullptr;
+    const bool from_hw_prefetch =
+        pkt->cmd.isHWPrefetch() ||
+        (target && target->pkt && target->pkt->cmd == MemCmd::HardPFReq);
+    const bool from_sw_prefetch =
+        pkt->cmd.isSWPrefetch() ||
+        (target && target->pkt && target->pkt->cmd.isSWPrefetch());
+
+    if (from_hw_prefetch) {
         blk->setUcvaSourceClass(CacheBlk::UcvaHardwarePrefetchFill);
         blk->setUcvaAdmissionProvenance(
             CacheBlk::UcvaHardwarePrefetchAdmission);
         stats.ucvaHardwarePrefetchFills++;
         stats.ucvaHardwarePrefetchFillBytes += blkSize;
-    } else if (pkt->cmd.isSWPrefetch()) {
+    } else if (from_sw_prefetch) {
         blk->setUcvaSourceClass(CacheBlk::UcvaSoftwarePrefetchFill);
         blk->setUcvaAdmissionProvenance(
             CacheBlk::UcvaSoftwarePrefetchAdmission);
@@ -747,10 +756,14 @@ BaseCache::recvTimingResp(PacketPtr pkt)
         DPRINTF(Cache, "Block for addr %#llx being updated in Cache\n",
                 pkt->getAddr());
 
+        const bool ucva_had_old_data = blk && blk->isValid();
         const bool allocate = (writeAllocator && mshr->wasWholeLineWrite) ?
             writeAllocator->allocate() : mshr->allocOnFill();
         blk = handleFill(pkt, blk, writebacks, allocate);
         assert(blk != nullptr);
+        if (!ucva_had_old_data) {
+            recordUcvaFill(pkt, blk, mshr);
+        }
         ppFill->notify(CacheAccessProbeArg(pkt, accessor));
     }
 
@@ -1806,10 +1819,6 @@ BaseCache::handleFill(PacketPtr pkt, CacheBlk *blk, PacketList &writebacks,
     // The block will be ready when the payload arrives and the fill is done
     blk->setWhenReady(clockEdge(fillLatency) + pkt->headerDelay +
                       pkt->payloadDelay);
-
-    if (!has_old_data) {
-        recordUcvaFill(pkt, blk);
-    }
 
     return blk;
 }

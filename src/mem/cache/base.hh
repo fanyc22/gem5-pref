@@ -795,7 +795,7 @@ class BaseCache : public ClockedObject
     Addr ucvaBlockKey(CacheBlk *blk);
     void recordUcvaDemandTouch(PacketPtr pkt, CacheBlk *blk);
     void recordUcvaDemandMiss(PacketPtr pkt);
-    void recordUcvaFill(PacketPtr pkt, CacheBlk *blk);
+    void recordUcvaFill(PacketPtr pkt, CacheBlk *blk, MSHR *mshr);
     void recordUcvaEviction(CacheBlk *blk);
     void recordUcvaMshrAllocation(PacketPtr pkt);
     void recordUcvaMshrDeallocation(MSHR *mshr);
