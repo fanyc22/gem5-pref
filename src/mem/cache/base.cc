@@ -312,8 +312,7 @@ BaseCache::recordUcvaEviction(CacheBlk *blk)
     }
 
     const bool from_hw_prefetch =
-        blk->ucvaSourceClass() == CacheBlk::UcvaHardwarePrefetchFill ||
-        blk->wasPrefetched();
+        blk->ucvaSourceClass() == CacheBlk::UcvaHardwarePrefetchFill;
 
     if (blk->ucvaSourceClass() == CacheBlk::UcvaDemandFill) {
         stats.ucvaDemandEvictions++;
