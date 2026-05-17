@@ -1480,11 +1480,17 @@ Cache::sendMSHRQueuePacket(MSHR* mshr)
                     mshr->blkAddr);
 
             // Deallocate the mshr target
+            if (mshr->getNumTargets() == 1 &&
+                mshr->getTarget()->pkt->cmd == MemCmd::HardPFReq) {
+                stats.ucvaPrefetchMshrSquashes++;
+                recordUcvaMshrDeallocation(mshr);
+            }
             if (mshrQueue.forceDeallocateTarget(mshr)) {
                 // Clear block if this deallocation resulted freed an
                 // mshr when all had previously been utilized
                 clearBlocked(Blocked_NoMSHRs);
             }
+            recordUcvaMshrOccupancySample();
 
             // given that no response is expected, delete Request and Packet
             delete tgt_pkt;

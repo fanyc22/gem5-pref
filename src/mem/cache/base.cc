@@ -216,6 +216,148 @@ BaseCache::getPort(const std::string &if_name, PortID idx)
     }
 }
 
+Addr
+BaseCache::ucvaBlockKey(Addr block_addr, bool is_secure) const
+{
+    return block_addr | (is_secure ? 1 : 0);
+}
+
+Addr
+BaseCache::ucvaBlockKey(PacketPtr pkt) const
+{
+    return ucvaBlockKey(pkt->getBlockAddr(blkSize), pkt->isSecure());
+}
+
+Addr
+BaseCache::ucvaBlockKey(CacheBlk *blk)
+{
+    return ucvaBlockKey(regenerateBlkAddr(blk), blk->isSecure());
+}
+
+void
+BaseCache::recordUcvaDemandTouch(PacketPtr pkt, CacheBlk *blk)
+{
+    if (!pkt || !blk || !blk->isValid() || !pkt->isDemand()) {
+        return;
+    }
+
+    stats.ucvaDemandTouches++;
+    if (!blk->ucvaDemandTouched()) {
+        if (blk->wasPrefetched() ||
+            blk->ucvaSourceClass() == CacheBlk::UcvaHardwarePrefetchFill) {
+            stats.ucvaUsefulPrefetchTouches++;
+        }
+        blk->markUcvaDemandTouched();
+    }
+}
+
+void
+BaseCache::recordUcvaDemandMiss(PacketPtr pkt)
+{
+    if (!pkt || !pkt->isDemand()) {
+        return;
+    }
+
+    const auto key = ucvaBlockKey(pkt);
+    auto it = ucvaEvictedUnusedPrefetches.find(key);
+    if (it != ucvaEvictedUnusedPrefetches.end()) {
+        stats.ucvaUsefulPrefetchEvictedBeforeUse++;
+        ucvaEvictedUnusedPrefetches.erase(it);
+    }
+}
+
+void
+BaseCache::recordUcvaFill(PacketPtr pkt, CacheBlk *blk)
+{
+    if (!pkt || !blk || !blk->isValid()) {
+        return;
+    }
+
+    if (pkt->cmd.isHWPrefetch()) {
+        blk->setUcvaSourceClass(CacheBlk::UcvaHardwarePrefetchFill);
+        blk->setUcvaAdmissionProvenance(
+            CacheBlk::UcvaHardwarePrefetchAdmission);
+        stats.ucvaHardwarePrefetchFills++;
+        stats.ucvaHardwarePrefetchFillBytes += blkSize;
+    } else if (pkt->cmd.isSWPrefetch()) {
+        blk->setUcvaSourceClass(CacheBlk::UcvaSoftwarePrefetchFill);
+        blk->setUcvaAdmissionProvenance(
+            CacheBlk::UcvaSoftwarePrefetchAdmission);
+        stats.ucvaSoftwarePrefetchFills++;
+    } else if (pkt->isRead() || pkt->isUpgrade()) {
+        blk->setUcvaSourceClass(CacheBlk::UcvaDemandFill);
+        blk->setUcvaAdmissionProvenance(CacheBlk::UcvaDemandAdmission);
+        stats.ucvaDemandFills++;
+        stats.ucvaDemandFillBytes += blkSize;
+    } else {
+        blk->setUcvaSourceClass(CacheBlk::UcvaOtherFill);
+        blk->setUcvaAdmissionProvenance(CacheBlk::UcvaOtherAdmission);
+    }
+}
+
+void
+BaseCache::recordUcvaEviction(CacheBlk *blk)
+{
+    if (!blk || !blk->isValid()) {
+        return;
+    }
+
+    const bool from_hw_prefetch =
+        blk->ucvaSourceClass() == CacheBlk::UcvaHardwarePrefetchFill ||
+        blk->wasPrefetched();
+
+    if (blk->ucvaSourceClass() == CacheBlk::UcvaDemandFill) {
+        stats.ucvaDemandEvictions++;
+    }
+
+    if (from_hw_prefetch) {
+        stats.ucvaHardwarePrefetchEvictions++;
+        if (blk->ucvaDemandTouched()) {
+            stats.ucvaUsefulPrefetchEvictions++;
+        } else {
+            stats.ucvaUnusedPrefetchEvictions++;
+            ucvaEvictedUnusedPrefetches.insert(ucvaBlockKey(blk));
+        }
+    }
+}
+
+void
+BaseCache::recordUcvaMshrAllocation(PacketPtr pkt)
+{
+    if (!pkt) {
+        return;
+    }
+
+    if (pkt->isDemand()) {
+        stats.ucvaDemandMshrAllocations++;
+    } else if (pkt->cmd.isHWPrefetch()) {
+        stats.ucvaHardwarePrefetchMshrAllocations++;
+        ucvaOutstandingPrefetchMshrs++;
+    }
+    recordUcvaMshrOccupancySample();
+}
+
+void
+BaseCache::recordUcvaMshrDeallocation(MSHR *mshr)
+{
+    if (!mshr || !mshr->hasTargets()) {
+        return;
+    }
+
+    const auto *target = mshr->getTarget();
+    if (target->pkt && target->pkt->cmd == MemCmd::HardPFReq) {
+        assert(ucvaOutstandingPrefetchMshrs > 0);
+        ucvaOutstandingPrefetchMshrs--;
+    }
+}
+
+void
+BaseCache::recordUcvaMshrOccupancySample()
+{
+    stats.ucvaMshrOccupancySamples++;
+    stats.ucvaMshrOccupancyTotal += mshrQueue.numAllocated();
+}
+
 bool
 BaseCache::inRange(Addr addr) const
 {
@@ -356,6 +498,8 @@ void
 BaseCache::handleTimingReqMiss(PacketPtr pkt, MSHR *mshr, CacheBlk *blk,
                                Tick forward_time, Tick request_time)
 {
+    recordUcvaDemandMiss(pkt);
+
     if (writeAllocator &&
         pkt && pkt->isWrite() && !pkt->req->isUncacheable()) {
         writeAllocator->updateMode(pkt->getAddr(), pkt->getSize(),
@@ -651,7 +795,9 @@ BaseCache::recvTimingResp(PacketPtr pkt)
             // check the isFull condition before and after as we might
             // have been using the reserved entries already
             const bool was_full = mshrQueue.isFull();
+            recordUcvaMshrDeallocation(mshr);
             mshrQueue.deallocate(mshr);
+            recordUcvaMshrOccupancySample();
             if (was_full && !mshrQueue.isFull()) {
                 clearBlocked(Blocked_NoMSHRs);
             }
@@ -1148,6 +1294,7 @@ BaseCache::satisfyRequest(PacketPtr pkt, CacheBlk *blk, bool, bool)
     assert(pkt->isRequest());
 
     assert(blk && blk->isValid());
+    recordUcvaDemandTouch(pkt, blk);
     // Occasionally this is not true... if we are a lower-level cache
     // satisfying a string of Read and ReadEx requests from
     // upper-level caches, a Read will mark the block as shared but we
@@ -1660,6 +1807,10 @@ BaseCache::handleFill(PacketPtr pkt, CacheBlk *blk, PacketList &writebacks,
     blk->setWhenReady(clockEdge(fillLatency) + pkt->headerDelay +
                       pkt->payloadDelay);
 
+    if (!has_old_data) {
+        recordUcvaFill(pkt, blk);
+    }
+
     return blk;
 }
 
@@ -1726,6 +1877,8 @@ BaseCache::allocateBlock(const PacketPtr pkt, PacketList &writebacks)
 void
 BaseCache::invalidateBlock(CacheBlk *blk)
 {
+    recordUcvaEviction(blk);
+
     // If block is still marked as prefetched, then it hasn't been used
     if (blk->wasPrefetched()) {
         prefetcher->prefetchUnused();
@@ -2332,6 +2485,46 @@ BaseCache::CacheStats::CacheStats(BaseCache &c)
              "average overall mshr uncacheable latency"),
     ADD_STAT(replacements, statistics::units::Count::get(),
              "number of replacements"),
+    ADD_STAT(ucvaDemandFills, statistics::units::Count::get(),
+             "UCVA diagnostic demand fills admitted to this cache"),
+    ADD_STAT(ucvaHardwarePrefetchFills, statistics::units::Count::get(),
+             "UCVA diagnostic hardware prefetch fills admitted to this cache"),
+    ADD_STAT(ucvaSoftwarePrefetchFills, statistics::units::Count::get(),
+             "UCVA diagnostic software prefetch fills admitted to this cache"),
+    ADD_STAT(ucvaDemandFillBytes, statistics::units::Byte::get(),
+             "UCVA diagnostic bytes filled by demand requests"),
+    ADD_STAT(ucvaHardwarePrefetchFillBytes, statistics::units::Byte::get(),
+             "UCVA diagnostic bytes filled by hardware prefetch requests"),
+    ADD_STAT(ucvaDemandTouches, statistics::units::Count::get(),
+             "UCVA diagnostic demand touches to resident cache lines"),
+    ADD_STAT(ucvaUsefulPrefetchTouches, statistics::units::Count::get(),
+             "UCVA diagnostic first demand touches of hardware-prefetched lines"),
+    ADD_STAT(ucvaDemandEvictions, statistics::units::Count::get(),
+             "UCVA diagnostic evictions of demand-filled lines"),
+    ADD_STAT(ucvaHardwarePrefetchEvictions, statistics::units::Count::get(),
+             "UCVA diagnostic evictions of hardware-prefetched lines"),
+    ADD_STAT(ucvaUnusedPrefetchEvictions, statistics::units::Count::get(),
+             "UCVA diagnostic prefetched lines evicted before demand use"),
+    ADD_STAT(ucvaUsefulPrefetchEvictions, statistics::units::Count::get(),
+             "UCVA diagnostic prefetched lines evicted after demand use"),
+    ADD_STAT(ucvaUsefulPrefetchEvictedBeforeUse, statistics::units::Count::get(),
+             "UCVA diagnostic demand misses to previously evicted unused prefetches"),
+    ADD_STAT(ucvaDemandMshrAllocations, statistics::units::Count::get(),
+             "UCVA diagnostic demand MSHR allocations"),
+    ADD_STAT(ucvaHardwarePrefetchMshrAllocations, statistics::units::Count::get(),
+             "UCVA diagnostic hardware prefetch MSHR allocations"),
+    ADD_STAT(ucvaDemandMshrFullEvents, statistics::units::Count::get(),
+             "UCVA diagnostic demand allocations that made the MSHR queue full"),
+    ADD_STAT(ucvaPrefetchMshrFullEvents, statistics::units::Count::get(),
+             "UCVA diagnostic prefetch allocations that made the MSHR queue full"),
+    ADD_STAT(ucvaDemandMshrFullWithPrefetch, statistics::units::Count::get(),
+             "UCVA diagnostic demand MSHR full events while prefetch MSHRs existed"),
+    ADD_STAT(ucvaPrefetchMshrSquashes, statistics::units::Count::get(),
+             "UCVA diagnostic prefetch MSHRs squashed before memory service"),
+    ADD_STAT(ucvaMshrOccupancySamples, statistics::units::Count::get(),
+             "UCVA diagnostic MSHR occupancy samples"),
+    ADD_STAT(ucvaMshrOccupancyTotal, statistics::units::Count::get(),
+             "UCVA diagnostic sum of sampled MSHR occupancy"),
     ADD_STAT(dataExpansions, statistics::units::Count::get(),
              "number of data expansions"),
     ADD_STAT(dataContractions, statistics::units::Count::get(),

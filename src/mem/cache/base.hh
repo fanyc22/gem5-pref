@@ -49,6 +49,7 @@
 #include <cassert>
 #include <cstdint>
 #include <string>
+#include <unordered_set>
 
 #include "base/addr_range.hh"
 #include "base/compiler.hh"
@@ -789,6 +790,17 @@ class BaseCache : public ClockedObject
     CacheBlk *handleFill(PacketPtr pkt, CacheBlk *blk,
                          PacketList &writebacks, bool allocate);
 
+    Addr ucvaBlockKey(Addr block_addr, bool is_secure) const;
+    Addr ucvaBlockKey(PacketPtr pkt) const;
+    Addr ucvaBlockKey(CacheBlk *blk);
+    void recordUcvaDemandTouch(PacketPtr pkt, CacheBlk *blk);
+    void recordUcvaDemandMiss(PacketPtr pkt);
+    void recordUcvaFill(PacketPtr pkt, CacheBlk *blk);
+    void recordUcvaEviction(CacheBlk *blk);
+    void recordUcvaMshrAllocation(PacketPtr pkt);
+    void recordUcvaMshrDeallocation(MSHR *mshr);
+    void recordUcvaMshrOccupancySample();
+
     /**
      * Allocate a new block and perform any necessary writebacks
      *
@@ -975,6 +987,12 @@ class BaseCache : public ClockedObject
     /** Pointer to the MSHR that has no targets. */
     MSHR *noTargetMSHR;
 
+    /** Number of outstanding MSHRs whose initial target is a prefetch. */
+    unsigned ucvaOutstandingPrefetchMshrs = 0;
+
+    /** Diagnostic set of unused prefetched lines that were evicted. */
+    std::unordered_set<Addr> ucvaEvictedUnusedPrefetches;
+
     /** The number of misses to trigger an exit event. */
     Counter missCount;
 
@@ -1135,6 +1153,47 @@ class BaseCache : public ClockedObject
         /** Number of replacements of valid blocks. */
         statistics::Scalar replacements;
 
+        /** UCVA diagnostic: fills caused by demand requests. */
+        statistics::Scalar ucvaDemandFills;
+        /** UCVA diagnostic: fills caused by hardware prefetch requests. */
+        statistics::Scalar ucvaHardwarePrefetchFills;
+        /** UCVA diagnostic: fills caused by software prefetch requests. */
+        statistics::Scalar ucvaSoftwarePrefetchFills;
+        /** UCVA diagnostic: bytes filled by demand requests. */
+        statistics::Scalar ucvaDemandFillBytes;
+        /** UCVA diagnostic: bytes filled by hardware prefetch requests. */
+        statistics::Scalar ucvaHardwarePrefetchFillBytes;
+        /** UCVA diagnostic: demand accesses to resident cache lines. */
+        statistics::Scalar ucvaDemandTouches;
+        /** UCVA diagnostic: first demand touch of hardware-prefetched lines. */
+        statistics::Scalar ucvaUsefulPrefetchTouches;
+        /** UCVA diagnostic: evictions of demand-filled lines. */
+        statistics::Scalar ucvaDemandEvictions;
+        /** UCVA diagnostic: evictions of hardware-prefetched lines. */
+        statistics::Scalar ucvaHardwarePrefetchEvictions;
+        /** UCVA diagnostic: prefetched lines evicted before demand use. */
+        statistics::Scalar ucvaUnusedPrefetchEvictions;
+        /** UCVA diagnostic: prefetched lines evicted after demand use. */
+        statistics::Scalar ucvaUsefulPrefetchEvictions;
+        /** UCVA diagnostic: later demand misses to unused evicted prefetches. */
+        statistics::Scalar ucvaUsefulPrefetchEvictedBeforeUse;
+        /** UCVA diagnostic: demand MSHR allocations. */
+        statistics::Scalar ucvaDemandMshrAllocations;
+        /** UCVA diagnostic: hardware prefetch MSHR allocations. */
+        statistics::Scalar ucvaHardwarePrefetchMshrAllocations;
+        /** UCVA diagnostic: demand allocations that made the MSHR queue full. */
+        statistics::Scalar ucvaDemandMshrFullEvents;
+        /** UCVA diagnostic: prefetch allocations that made the MSHR queue full. */
+        statistics::Scalar ucvaPrefetchMshrFullEvents;
+        /** UCVA diagnostic: demand full events while prefetch MSHRs existed. */
+        statistics::Scalar ucvaDemandMshrFullWithPrefetch;
+        /** UCVA diagnostic: prefetch MSHRs squashed before memory service. */
+        statistics::Scalar ucvaPrefetchMshrSquashes;
+        /** UCVA diagnostic: MSHR occupancy samples. */
+        statistics::Scalar ucvaMshrOccupancySamples;
+        /** UCVA diagnostic: sum of sampled MSHR occupancy. */
+        statistics::Scalar ucvaMshrOccupancyTotal;
+
         /** Number of data expansions. */
         statistics::Scalar dataExpansions;
 
@@ -1177,8 +1236,17 @@ class BaseCache : public ClockedObject
         MSHR *mshr = mshrQueue.allocate(pkt->getBlockAddr(blkSize), blkSize,
                                         pkt, time, order++,
                                         allocOnFill(pkt->cmd));
+        recordUcvaMshrAllocation(pkt);
 
         if (mshrQueue.isFull()) {
+            if (pkt->isDemand()) {
+                stats.ucvaDemandMshrFullEvents++;
+                if (ucvaOutstandingPrefetchMshrs > 0) {
+                    stats.ucvaDemandMshrFullWithPrefetch++;
+                }
+            } else if (pkt->cmd.isHWPrefetch()) {
+                stats.ucvaPrefetchMshrFullEvents++;
+            }
             setBlocked((BlockedCause)MSHRQueue_MSHRs);
         }
 

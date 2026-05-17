@@ -182,6 +182,11 @@ class CacheBlk : public TaggedEntry
         if (other.wasPrefetched()) {
             setPrefetched();
         }
+        if (other.ucvaDemandTouched()) {
+            markUcvaDemandTouched();
+        }
+        setUcvaSourceClass(other.ucvaSourceClass());
+        setUcvaAdmissionProvenance(other.ucvaAdmissionProvenance());
         setCoherenceBits(other.coherence);
         setTaskId(other.getTaskId());
         setPartitionId(other.getPartitionId());
@@ -204,6 +209,7 @@ class CacheBlk : public TaggedEntry
         TaggedEntry::invalidate();
 
         clearPrefetched();
+        clearUcvaMetadata();
         clearCoherenceBits(AllBits);
 
         setTaskId(context_switch_task_id::Unknown);
@@ -259,6 +265,46 @@ class CacheBlk : public TaggedEntry
 
     /** Marks this blocks as a recently prefetched block. */
     void setPrefetched() { _prefetched = true; }
+
+    enum UcvaSourceClass : uint8_t
+    {
+        UcvaUnknownSource = 0,
+        UcvaDemandFill = 1,
+        UcvaHardwarePrefetchFill = 2,
+        UcvaSoftwarePrefetchFill = 3,
+        UcvaOtherFill = 4,
+    };
+
+    enum UcvaAdmissionProvenance : uint8_t
+    {
+        UcvaUnknownAdmission = 0,
+        UcvaDemandAdmission = 1,
+        UcvaHardwarePrefetchAdmission = 2,
+        UcvaSoftwarePrefetchAdmission = 3,
+        UcvaOtherAdmission = 4,
+    };
+
+    bool ucvaDemandTouched() const { return _ucvaDemandTouched; }
+    void markUcvaDemandTouched() { _ucvaDemandTouched = true; }
+
+    uint8_t ucvaSourceClass() const { return _ucvaSourceClass; }
+    void setUcvaSourceClass(uint8_t source) { _ucvaSourceClass = source; }
+
+    uint8_t ucvaAdmissionProvenance() const
+    {
+        return _ucvaAdmissionProvenance;
+    }
+    void setUcvaAdmissionProvenance(uint8_t provenance)
+    {
+        _ucvaAdmissionProvenance = provenance;
+    }
+
+    void clearUcvaMetadata()
+    {
+        _ucvaDemandTouched = false;
+        _ucvaSourceClass = UcvaUnknownSource;
+        _ucvaAdmissionProvenance = UcvaUnknownAdmission;
+    }
 
     /**
      * Get tick at which block's data will be available for access.
@@ -506,6 +552,15 @@ class CacheBlk : public TaggedEntry
 
     /** Whether this block is an unaccessed hardware prefetch. */
     bool _prefetched = 0;
+
+    /** Whether a demand access has consumed this line since insertion. */
+    bool _ucvaDemandTouched = false;
+
+    /** Diagnostic fill source classification for UCVA evaluation. */
+    uint8_t _ucvaSourceClass = UcvaUnknownSource;
+
+    /** Diagnostic admission provenance for UCVA evaluation. */
+    uint8_t _ucvaAdmissionProvenance = UcvaUnknownAdmission;
 };
 
 /**
