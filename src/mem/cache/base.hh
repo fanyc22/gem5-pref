@@ -1003,11 +1003,18 @@ class BaseCache : public ClockedObject
     /** Number of outstanding MSHRs whose initial target is a prefetch. */
     unsigned ucvaOutstandingPrefetchMshrs = 0;
 
-    /** Diagnostic set of unused prefetched lines that were evicted. */
-    std::unordered_set<Addr> ucvaEvictedUnusedPrefetches;
+    /** Admission attribution carried by deferred regret feedback. */
+    struct UcvaAdmissionTrace
+    {
+        bool hasSignature = false;
+        Addr signature = 0;
+    };
+
+    /** Diagnostic map of unused prefetched lines that were evicted. */
+    std::unordered_map<Addr, UcvaAdmissionTrace> ucvaEvictedUnusedPrefetches;
 
     /** Diagnostic map of hardware prefetch fills bypassed by UCVA. */
-    std::unordered_map<Addr, Addr> ucvaBypassedHardwarePrefetches;
+    std::unordered_map<Addr, UcvaAdmissionTrace> ucvaBypassedHardwarePrefetches;
 
     /** Direct-mapped admission confidence entry. */
     struct UcvaAdmissionEntry
@@ -1029,6 +1036,9 @@ class BaseCache : public ClockedObject
     /** Use per-signature admission counters instead of one global counter. */
     const bool ucvaSignatureAdmissionControl;
 
+    /** Signature mode used by per-signature admission counters. */
+    const std::string ucvaAdmissionSignatureMode;
+
     /** Number of direct-mapped per-signature admission entries. */
     const unsigned ucvaAdmissionTableEntries;
 
@@ -1049,6 +1059,9 @@ class BaseCache : public ClockedObject
 
     /** Counter reward when a bypassed prefetch is later demanded. */
     const int ucvaPrefetchBypassRegretReward;
+
+    /** Counter reward when an evicted unused prefetch is later demanded. */
+    const int ucvaPrefetchEvictionRegretReward;
 
     /** Victim value for a demand-touched line in admission comparison. */
     const int ucvaDemandTouchedVictimValue;
@@ -1270,6 +1283,8 @@ class BaseCache : public ClockedObject
         statistics::Scalar ucvaAdmissionTableMisses;
         /** UCVA diagnostic: admission counter updates from bypass regret. */
         statistics::Scalar ucvaAdmissionRegretUpdates;
+        /** UCVA diagnostic: updates from early-eviction prefetch regret. */
+        statistics::Scalar ucvaAdmissionEvictionRegretUpdates;
         /** UCVA diagnostic: MSHR occupancy samples. */
         statistics::Scalar ucvaMshrOccupancySamples;
         /** UCVA diagnostic: sum of sampled MSHR occupancy. */

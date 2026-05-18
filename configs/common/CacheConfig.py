@@ -97,12 +97,16 @@ def _get_cache_opts(level, options):
         ucva_param_map = {
             "l2_ucva_prefetch_admission_initial":
                 "ucva_prefetch_admission_initial",
+            "l2_ucva_admission_signature_mode":
+                "ucva_admission_signature_mode",
             "l2_ucva_admission_table_entries":
                 "ucva_admission_table_entries",
             "l2_ucva_prefetch_admission_threshold":
                 "ucva_prefetch_admission_threshold",
             "l2_ucva_prefetch_bypass_regret_reward":
                 "ucva_prefetch_bypass_regret_reward",
+            "l2_ucva_prefetch_eviction_regret_reward":
+                "ucva_prefetch_eviction_regret_reward",
             "l2_ucva_mshr_admission_price":
                 "ucva_mshr_admission_price",
         }

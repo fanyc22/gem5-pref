@@ -381,6 +381,12 @@ def addCommonOptions(parser, default_isa: Optional[ISA] = None):
         help="use per-signature UCVA admission counters in the L2 cache",
     )
     parser.add_argument(
+        "--l2-ucva-admission-signature-mode",
+        choices=("pc", "pc_page_offset"),
+        default=None,
+        help="signature used by L2 UCVA admission counters",
+    )
+    parser.add_argument(
         "--l2-ucva-admission-table-entries",
         type=int,
         default=None,
@@ -397,6 +403,12 @@ def addCommonOptions(parser, default_isa: Optional[ISA] = None):
         type=int,
         default=None,
         help="reward applied when a bypassed L2 hardware prefetch is later demanded",
+    )
+    parser.add_argument(
+        "--l2-ucva-prefetch-eviction-regret-reward",
+        type=int,
+        default=None,
+        help="reward applied when an evicted unused L2 hardware prefetch is later demanded",
     )
     parser.add_argument(
         "--l2-ucva-mshr-admission-price",

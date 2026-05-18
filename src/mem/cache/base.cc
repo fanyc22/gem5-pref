@@ -118,6 +118,7 @@ BaseCache::BaseCache(const BaseCacheParams &p, unsigned blk_size)
       ucvaPrefetchAdmissionCounter(p.ucva_prefetch_admission_initial),
       ucvaAdmissionControl(p.ucva_admission_control),
       ucvaSignatureAdmissionControl(p.ucva_signature_admission_control),
+      ucvaAdmissionSignatureMode(p.ucva_admission_signature_mode),
       ucvaAdmissionTableEntries(p.ucva_admission_table_entries),
       ucvaPrefetchAdmissionInitial(p.ucva_prefetch_admission_initial),
       ucvaPrefetchAdmissionCounterMax(p.ucva_prefetch_admission_counter_max),
@@ -125,6 +126,8 @@ BaseCache::BaseCache(const BaseCacheParams &p, unsigned blk_size)
       ucvaPrefetchUsefulReward(p.ucva_prefetch_useful_reward),
       ucvaPrefetchUnusedPenalty(p.ucva_prefetch_unused_penalty),
       ucvaPrefetchBypassRegretReward(p.ucva_prefetch_bypass_regret_reward),
+      ucvaPrefetchEvictionRegretReward(
+          p.ucva_prefetch_eviction_regret_reward),
       ucvaDemandTouchedVictimValue(p.ucva_demand_touched_victim_value),
       ucvaDemandFillVictimValue(p.ucva_demand_fill_victim_value),
       ucvaUnusedPrefetchVictimValue(p.ucva_unused_prefetch_victim_value),
@@ -142,6 +145,12 @@ BaseCache::BaseCache(const BaseCacheParams &p, unsigned blk_size)
 
     // forward snoops is overridden in init() once we can query
     // whether the connected requestor is actually snooping or not
+
+    if (ucvaAdmissionSignatureMode != "pc" &&
+        ucvaAdmissionSignatureMode != "pc_page_offset") {
+        fatal("unsupported UCVA admission signature mode: %s",
+              ucvaAdmissionSignatureMode.c_str());
+    }
 
     tempBlock = new TempCacheBlk(blkSize,
         genTagExtractor(tags->params().indexing_policy));
@@ -282,7 +291,12 @@ BaseCache::ucvaPrefetchAdmissionSignature(PacketPtr pkt, MSHR *mshr) const
     const Addr requestor = static_cast<Addr>(source_pkt->req->requestorId());
     const Addr pc = source_pkt->req->hasPC() ?
         (source_pkt->req->getPC() >> 2) : (pkt ? pkt->getBlockAddr(blkSize) : 0);
-    return pc ^ (requestor << 48);
+    Addr signature = pc ^ (requestor << 48);
+    if (ucvaAdmissionSignatureMode == "pc_page_offset" && pkt) {
+        const Addr line_offset = (pkt->getBlockAddr(blkSize) / blkSize) & 0x3f;
+        signature ^= line_offset << 32;
+    }
+    return signature;
 }
 
 void
@@ -318,14 +332,27 @@ BaseCache::recordUcvaDemandMiss(PacketPtr pkt)
     auto it = ucvaEvictedUnusedPrefetches.find(key);
     if (it != ucvaEvictedUnusedPrefetches.end()) {
         stats.ucvaUsefulPrefetchEvictedBeforeUse++;
+        if (it->second.hasSignature) {
+            updateUcvaPrefetchAdmissionCounter(
+                it->second.signature, ucvaPrefetchEvictionRegretReward);
+        } else {
+            updateUcvaPrefetchAdmissionCounter(
+                ucvaPrefetchEvictionRegretReward);
+        }
+        stats.ucvaAdmissionEvictionRegretUpdates++;
         ucvaEvictedUnusedPrefetches.erase(it);
     }
 
     auto bypass_it = ucvaBypassedHardwarePrefetches.find(key);
     if (bypass_it != ucvaBypassedHardwarePrefetches.end()) {
         stats.ucvaDemandMissesToBypassedPrefetches++;
-        updateUcvaPrefetchAdmissionCounter(
-            bypass_it->second, ucvaPrefetchBypassRegretReward);
+        if (bypass_it->second.hasSignature) {
+            updateUcvaPrefetchAdmissionCounter(
+                bypass_it->second.signature, ucvaPrefetchBypassRegretReward);
+        } else {
+            updateUcvaPrefetchAdmissionCounter(
+                ucvaPrefetchBypassRegretReward);
+        }
         stats.ucvaAdmissionRegretUpdates++;
         ucvaBypassedHardwarePrefetches.erase(bypass_it);
     }
@@ -398,7 +425,11 @@ BaseCache::recordUcvaEviction(CacheBlk *blk)
             } else {
                 updateUcvaPrefetchAdmissionCounter(-ucvaPrefetchUnusedPenalty);
             }
-            ucvaEvictedUnusedPrefetches.insert(ucvaBlockKey(blk));
+            const bool has_signature = blk->hasUcvaAdmissionSignature();
+            ucvaEvictedUnusedPrefetches[ucvaBlockKey(blk)] = {
+                has_signature,
+                has_signature ? blk->ucvaAdmissionSignature() : 0
+            };
         }
     }
 }
@@ -512,7 +543,7 @@ BaseCache::shouldUcvaBypassAdmission(
     if (bypass) {
         stats.ucvaHardwarePrefetchAdmissionBypasses++;
         stats.ucvaHardwarePrefetchAdmissionBypassBytes += blkSize;
-        ucvaBypassedHardwarePrefetches[ucvaBlockKey(pkt)] = signature;
+        ucvaBypassedHardwarePrefetches[ucvaBlockKey(pkt)] = {true, signature};
     }
 
     return bypass;
@@ -2751,6 +2782,8 @@ BaseCache::CacheStats::CacheStats(BaseCache &c)
              "UCVA diagnostic per-signature admission table misses"),
     ADD_STAT(ucvaAdmissionRegretUpdates, statistics::units::Count::get(),
              "UCVA diagnostic admission counter updates from bypass regret"),
+    ADD_STAT(ucvaAdmissionEvictionRegretUpdates, statistics::units::Count::get(),
+             "UCVA diagnostic admission counter updates from prefetch eviction regret"),
     ADD_STAT(ucvaMshrOccupancySamples, statistics::units::Count::get(),
              "UCVA diagnostic MSHR occupancy samples"),
     ADD_STAT(ucvaMshrOccupancyTotal, statistics::units::Count::get(),
