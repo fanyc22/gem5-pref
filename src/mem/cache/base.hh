@@ -797,6 +797,7 @@ class BaseCache : public ClockedObject
     Addr ucvaBlockKey(PacketPtr pkt) const;
     Addr ucvaBlockKey(CacheBlk *blk);
     Addr ucvaPrefetchAdmissionSignature(PacketPtr pkt, MSHR *mshr) const;
+    bool shouldUcvaDropPrefetchIssue(PacketPtr pkt);
     void recordUcvaDemandTouch(PacketPtr pkt, CacheBlk *blk);
     void recordUcvaDemandMiss(PacketPtr pkt);
     void recordUcvaFill(PacketPtr pkt, CacheBlk *blk, MSHR *mshr);
@@ -1016,6 +1017,9 @@ class BaseCache : public ClockedObject
     /** Diagnostic map of hardware prefetch fills bypassed by UCVA. */
     std::unordered_map<Addr, UcvaAdmissionTrace> ucvaBypassedHardwarePrefetches;
 
+    /** Diagnostic map of hardware prefetches dropped before MSHR allocation. */
+    std::unordered_map<Addr, UcvaAdmissionTrace> ucvaGovernedHardwarePrefetches;
+
     /** Direct-mapped admission confidence entry. */
     struct UcvaAdmissionEntry
     {
@@ -1062,6 +1066,15 @@ class BaseCache : public ClockedObject
 
     /** Counter reward when an evicted unused prefetch is later demanded. */
     const int ucvaPrefetchEvictionRegretReward;
+
+    /** Enable issue-time UCVA hardware-prefetch MSHR filtering. */
+    const bool ucvaPrefetchGovernorControl;
+
+    /** Minimum resource-priced value required to issue a prefetch MSHR. */
+    const int ucvaPrefetchGovernorThreshold;
+
+    /** Counter reward when a governed prefetch is later demanded. */
+    const int ucvaPrefetchGovernorRegretReward;
 
     /** Victim value for a demand-touched line in admission comparison. */
     const int ucvaDemandTouchedVictimValue;
@@ -1285,6 +1298,14 @@ class BaseCache : public ClockedObject
         statistics::Scalar ucvaAdmissionRegretUpdates;
         /** UCVA diagnostic: updates from early-eviction prefetch regret. */
         statistics::Scalar ucvaAdmissionEvictionRegretUpdates;
+        /** UCVA diagnostic: hardware prefetches dropped before MSHR allocation. */
+        statistics::Scalar ucvaPrefetchGovernorDrops;
+        /** UCVA diagnostic: bytes dropped by the issue-time prefetch governor. */
+        statistics::Scalar ucvaPrefetchGovernorDropBytes;
+        /** UCVA diagnostic: demand misses to governed hardware prefetches. */
+        statistics::Scalar ucvaDemandMissesToGovernedPrefetches;
+        /** UCVA diagnostic: updates from issue-time prefetch regret. */
+        statistics::Scalar ucvaPrefetchGovernorRegretUpdates;
         /** UCVA diagnostic: MSHR occupancy samples. */
         statistics::Scalar ucvaMshrOccupancySamples;
         /** UCVA diagnostic: sum of sampled MSHR occupancy. */

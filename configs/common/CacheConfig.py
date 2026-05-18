@@ -93,6 +93,8 @@ def _get_cache_opts(level, options):
             opts["ucva_admission_control"] = True
         if getattr(options, "l2_ucva_signature_admission_control", False):
             opts["ucva_signature_admission_control"] = True
+        if getattr(options, "l2_ucva_prefetch_governor_control", False):
+            opts["ucva_prefetch_governor_control"] = True
 
         ucva_param_map = {
             "l2_ucva_prefetch_admission_initial":
@@ -107,6 +109,10 @@ def _get_cache_opts(level, options):
                 "ucva_prefetch_bypass_regret_reward",
             "l2_ucva_prefetch_eviction_regret_reward":
                 "ucva_prefetch_eviction_regret_reward",
+            "l2_ucva_prefetch_governor_threshold":
+                "ucva_prefetch_governor_threshold",
+            "l2_ucva_prefetch_governor_regret_reward":
+                "ucva_prefetch_governor_regret_reward",
             "l2_ucva_mshr_admission_price":
                 "ucva_mshr_admission_price",
         }

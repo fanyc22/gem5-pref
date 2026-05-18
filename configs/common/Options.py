@@ -411,6 +411,23 @@ def addCommonOptions(parser, default_isa: Optional[ISA] = None):
         help="reward applied when an evicted unused L2 hardware prefetch is later demanded",
     )
     parser.add_argument(
+        "--l2-ucva-prefetch-governor-control",
+        action="store_true",
+        help="enable issue-time UCVA filtering of L2 hardware prefetch MSHRs",
+    )
+    parser.add_argument(
+        "--l2-ucva-prefetch-governor-threshold",
+        type=int,
+        default=None,
+        help="minimum UCVA value required to issue an L2 hardware prefetch MSHR",
+    )
+    parser.add_argument(
+        "--l2-ucva-prefetch-governor-regret-reward",
+        type=int,
+        default=None,
+        help="reward applied when a governed L2 hardware prefetch is later demanded",
+    )
+    parser.add_argument(
         "--l2-ucva-mshr-admission-price",
         type=int,
         default=None,

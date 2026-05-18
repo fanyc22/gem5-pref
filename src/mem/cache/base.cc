@@ -128,6 +128,10 @@ BaseCache::BaseCache(const BaseCacheParams &p, unsigned blk_size)
       ucvaPrefetchBypassRegretReward(p.ucva_prefetch_bypass_regret_reward),
       ucvaPrefetchEvictionRegretReward(
           p.ucva_prefetch_eviction_regret_reward),
+      ucvaPrefetchGovernorControl(p.ucva_prefetch_governor_control),
+      ucvaPrefetchGovernorThreshold(p.ucva_prefetch_governor_threshold),
+      ucvaPrefetchGovernorRegretReward(
+          p.ucva_prefetch_governor_regret_reward),
       ucvaDemandTouchedVictimValue(p.ucva_demand_touched_victim_value),
       ucvaDemandFillVictimValue(p.ucva_demand_fill_victim_value),
       ucvaUnusedPrefetchVictimValue(p.ucva_unused_prefetch_victim_value),
@@ -182,6 +186,7 @@ BaseCache::resetStats()
     ucvaOutstandingPrefetchMshrs = 0;
     ucvaEvictedUnusedPrefetches.clear();
     ucvaBypassedHardwarePrefetches.clear();
+    ucvaGovernedHardwarePrefetches.clear();
     ucvaPrefetchAdmissionCounter = ucvaPrefetchAdmissionInitial;
     for (auto &entry: ucvaAdmissionTable) {
         entry.valid = false;
@@ -299,6 +304,27 @@ BaseCache::ucvaPrefetchAdmissionSignature(PacketPtr pkt, MSHR *mshr) const
     return signature;
 }
 
+bool
+BaseCache::shouldUcvaDropPrefetchIssue(PacketPtr pkt)
+{
+    if (!ucvaPrefetchGovernorControl || !pkt || !pkt->cmd.isHWPrefetch()) {
+        return false;
+    }
+
+    const Addr signature = ucvaPrefetchAdmissionSignature(pkt, nullptr);
+    const int incoming_value = ucvaPrefetchAdmissionCounterFor(signature) -
+        static_cast<int>(mshrQueue.numAllocated()) * ucvaMshrAdmissionPrice;
+
+    if (incoming_value > ucvaPrefetchGovernorThreshold) {
+        return false;
+    }
+
+    stats.ucvaPrefetchGovernorDrops++;
+    stats.ucvaPrefetchGovernorDropBytes += blkSize;
+    ucvaGovernedHardwarePrefetches[ucvaBlockKey(pkt)] = {true, signature};
+    return true;
+}
+
 void
 BaseCache::recordUcvaDemandTouch(PacketPtr pkt, CacheBlk *blk)
 {
@@ -355,6 +381,21 @@ BaseCache::recordUcvaDemandMiss(PacketPtr pkt)
         }
         stats.ucvaAdmissionRegretUpdates++;
         ucvaBypassedHardwarePrefetches.erase(bypass_it);
+    }
+
+    auto governed_it = ucvaGovernedHardwarePrefetches.find(key);
+    if (governed_it != ucvaGovernedHardwarePrefetches.end()) {
+        stats.ucvaDemandMissesToGovernedPrefetches++;
+        if (governed_it->second.hasSignature) {
+            updateUcvaPrefetchAdmissionCounter(
+                governed_it->second.signature,
+                ucvaPrefetchGovernorRegretReward);
+        } else {
+            updateUcvaPrefetchAdmissionCounter(
+                ucvaPrefetchGovernorRegretReward);
+        }
+        stats.ucvaPrefetchGovernorRegretUpdates++;
+        ucvaGovernedHardwarePrefetches.erase(governed_it);
     }
 }
 
@@ -1366,6 +1407,10 @@ BaseCache::getNextQueueEntry()
                         "Write Buffer, dropped.\n", pf_addr);
                 prefetcher->pfHitInWB();
                 // free the request and packet
+                delete pkt;
+            } else if (shouldUcvaDropPrefetchIssue(pkt)) {
+                DPRINTF(HWPrefetch, "UCVA governor dropped prefetch %#x.\n",
+                        pf_addr);
                 delete pkt;
             } else {
                 // Update statistic on number of prefetches issued
@@ -2784,6 +2829,14 @@ BaseCache::CacheStats::CacheStats(BaseCache &c)
              "UCVA diagnostic admission counter updates from bypass regret"),
     ADD_STAT(ucvaAdmissionEvictionRegretUpdates, statistics::units::Count::get(),
              "UCVA diagnostic admission counter updates from prefetch eviction regret"),
+    ADD_STAT(ucvaPrefetchGovernorDrops, statistics::units::Count::get(),
+             "UCVA diagnostic hardware prefetches dropped before MSHR allocation"),
+    ADD_STAT(ucvaPrefetchGovernorDropBytes, statistics::units::Byte::get(),
+             "UCVA diagnostic bytes dropped before hardware prefetch MSHR allocation"),
+    ADD_STAT(ucvaDemandMissesToGovernedPrefetches, statistics::units::Count::get(),
+             "UCVA diagnostic demand misses to governed hardware prefetches"),
+    ADD_STAT(ucvaPrefetchGovernorRegretUpdates, statistics::units::Count::get(),
+             "UCVA diagnostic updates from issue-time prefetch regret"),
     ADD_STAT(ucvaMshrOccupancySamples, statistics::units::Count::get(),
              "UCVA diagnostic MSHR occupancy samples"),
     ADD_STAT(ucvaMshrOccupancyTotal, statistics::units::Count::get(),

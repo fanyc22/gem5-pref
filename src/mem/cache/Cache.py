@@ -206,6 +206,18 @@ class BaseCache(ClockedObject):
         8,
         "Admission confidence reward for an evicted unused prefetch later demanded",
     )
+    ucva_prefetch_governor_control = Param.Bool(
+        False,
+        "Enable UCVA issue-time governor for hardware prefetch MSHR allocation",
+    )
+    ucva_prefetch_governor_threshold = Param.Int(
+        0,
+        "Minimum resource-priced value required to issue a hardware prefetch MSHR",
+    )
+    ucva_prefetch_governor_regret_reward = Param.Int(
+        16,
+        "Admission confidence reward for a governed prefetch later demanded",
+    )
     ucva_demand_touched_victim_value = Param.Int(
         12, "Admission victim value for a demand-touched line"
     )
