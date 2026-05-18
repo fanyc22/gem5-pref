@@ -428,6 +428,18 @@ def addCommonOptions(parser, default_isa: Optional[ISA] = None):
         help="reward applied when a governed L2 hardware prefetch is later demanded",
     )
     parser.add_argument(
+        "--l2-ucva-prefetch-issue-benefit-weight",
+        type=int,
+        default=None,
+        help="weight applied to predicted L2 prefetch benefit before MSHR issue",
+    )
+    parser.add_argument(
+        "--l2-ucva-prefetch-admission-benefit-weight",
+        type=int,
+        default=None,
+        help="weight applied to predicted L2 prefetch benefit before fill admission",
+    )
+    parser.add_argument(
         "--l2-ucva-mshr-admission-price",
         type=int,
         default=None,

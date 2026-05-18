@@ -218,6 +218,12 @@ class BaseCache(ClockedObject):
         16,
         "Admission confidence reward for a governed prefetch later demanded",
     )
+    ucva_prefetch_issue_benefit_weight = Param.Int(
+        1, "Weight applied to predicted prefetch benefit at MSHR issue time"
+    )
+    ucva_prefetch_admission_benefit_weight = Param.Int(
+        1, "Weight applied to predicted prefetch benefit at fill/admission time"
+    )
     ucva_demand_touched_victim_value = Param.Int(
         12, "Admission victim value for a demand-touched line"
     )

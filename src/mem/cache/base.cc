@@ -136,6 +136,10 @@ BaseCache::BaseCache(const BaseCacheParams &p, unsigned blk_size)
       ucvaPrefetchGovernorThreshold(p.ucva_prefetch_governor_threshold),
       ucvaPrefetchGovernorRegretReward(
           p.ucva_prefetch_governor_regret_reward),
+      ucvaPrefetchIssueBenefitWeight(
+          p.ucva_prefetch_issue_benefit_weight),
+      ucvaPrefetchAdmissionBenefitWeight(
+          p.ucva_prefetch_admission_benefit_weight),
       ucvaDemandTouchedVictimValue(p.ucva_demand_touched_victim_value),
       ucvaDemandFillVictimValue(p.ucva_demand_fill_victim_value),
       ucvaUnusedPrefetchVictimValue(p.ucva_unused_prefetch_victim_value),
@@ -177,6 +181,10 @@ BaseCache::BaseCache(const BaseCacheParams &p, unsigned blk_size)
         "UCVA dynamic MSHR price increase step must be non-negative");
     fatal_if(ucvaDynamicMshrPriceDecayStep < 0,
         "UCVA dynamic MSHR price decay step must be non-negative");
+    fatal_if(ucvaPrefetchIssueBenefitWeight < 1,
+        "UCVA prefetch issue benefit weight must be at least one");
+    fatal_if(ucvaPrefetchAdmissionBenefitWeight < 1,
+        "UCVA prefetch admission benefit weight must be at least one");
 
     tempBlock = new TempCacheBlk(blkSize,
         genTagExtractor(tags->params().indexing_policy));
@@ -390,13 +398,19 @@ BaseCache::shouldUcvaDropPrefetchIssue(PacketPtr pkt)
     }
 
     const Addr signature = ucvaPrefetchAdmissionSignature(pkt, nullptr);
+    const int predicted_benefit = ucvaPrefetchAdmissionCounterFor(signature);
     const int issue_mshr_cost =
         static_cast<int>(mshrQueue.numAllocated() + 1) *
         ucvaEffectiveMshrAdmissionPrice();
-    const int incoming_value = ucvaPrefetchAdmissionCounterFor(signature) -
+    const int base_incoming_value = predicted_benefit - issue_mshr_cost;
+    const int incoming_value =
+        predicted_benefit * ucvaPrefetchIssueBenefitWeight -
         issue_mshr_cost;
 
     if (incoming_value > ucvaPrefetchGovernorThreshold) {
+        if (base_incoming_value <= ucvaPrefetchGovernorThreshold) {
+            stats.ucvaPrefetchGovernorBenefitRescues++;
+        }
         return false;
     }
 
@@ -656,10 +670,18 @@ BaseCache::shouldUcvaBypassAdmission(
     }
 
     const Addr signature = ucvaPrefetchAdmissionSignature(pkt, mshr);
-    const int incoming_value = ucvaPrefetchAdmissionCounterFor(signature) -
+    const int predicted_benefit = ucvaPrefetchAdmissionCounterFor(signature);
+    const int admission_mshr_cost =
         static_cast<int>(mshrQueue.numAllocated()) *
         ucvaEffectiveMshrAdmissionPrice();
+    const int base_incoming_value = predicted_benefit - admission_mshr_cost;
+    const int incoming_value =
+        predicted_benefit * ucvaPrefetchAdmissionBenefitWeight -
+        admission_mshr_cost;
     const int victim_value = ucvaVictimAdmissionValue(victim);
+    const bool base_bypass =
+        base_incoming_value <= ucvaPrefetchAdmissionThreshold ||
+        base_incoming_value < victim_value;
     const bool bypass = incoming_value <= ucvaPrefetchAdmissionThreshold ||
         incoming_value < victim_value;
 
@@ -667,6 +689,8 @@ BaseCache::shouldUcvaBypassAdmission(
         stats.ucvaHardwarePrefetchAdmissionBypasses++;
         stats.ucvaHardwarePrefetchAdmissionBypassBytes += blkSize;
         ucvaBypassedHardwarePrefetches[ucvaBlockKey(pkt)] = {true, signature};
+    } else if (base_bypass) {
+        stats.ucvaAdmissionBenefitRescues++;
     }
 
     return bypass;
@@ -2928,6 +2952,10 @@ BaseCache::CacheStats::CacheStats(BaseCache &c)
              "UCVA diagnostic demand misses to governed hardware prefetches"),
     ADD_STAT(ucvaPrefetchGovernorRegretUpdates, statistics::units::Count::get(),
              "UCVA diagnostic updates from issue-time prefetch regret"),
+    ADD_STAT(ucvaPrefetchGovernorBenefitRescues, statistics::units::Count::get(),
+             "UCVA diagnostic issue-time drops avoided by benefit weighting"),
+    ADD_STAT(ucvaAdmissionBenefitRescues, statistics::units::Count::get(),
+             "UCVA diagnostic fill-time bypasses avoided by benefit weighting"),
     ADD_STAT(ucvaMshrOccupancySamples, statistics::units::Count::get(),
              "UCVA diagnostic MSHR occupancy samples"),
     ADD_STAT(ucvaMshrOccupancyTotal, statistics::units::Count::get(),

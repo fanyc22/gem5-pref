@@ -1088,6 +1088,12 @@ class BaseCache : public ClockedObject
     /** Counter reward when a governed prefetch is later demanded. */
     const int ucvaPrefetchGovernorRegretReward;
 
+    /** Weight applied to predicted prefetch benefit before MSHR allocation. */
+    const int ucvaPrefetchIssueBenefitWeight;
+
+    /** Weight applied to predicted prefetch benefit before fill admission. */
+    const int ucvaPrefetchAdmissionBenefitWeight;
+
     /** Victim value for a demand-touched line in admission comparison. */
     const int ucvaDemandTouchedVictimValue;
 
@@ -1339,6 +1345,10 @@ class BaseCache : public ClockedObject
         statistics::Scalar ucvaDemandMissesToGovernedPrefetches;
         /** UCVA diagnostic: updates from issue-time prefetch regret. */
         statistics::Scalar ucvaPrefetchGovernorRegretUpdates;
+        /** UCVA diagnostic: issue drops avoided by benefit weighting. */
+        statistics::Scalar ucvaPrefetchGovernorBenefitRescues;
+        /** UCVA diagnostic: admission bypasses avoided by benefit weighting. */
+        statistics::Scalar ucvaAdmissionBenefitRescues;
         /** UCVA diagnostic: MSHR occupancy samples. */
         statistics::Scalar ucvaMshrOccupancySamples;
         /** UCVA diagnostic: sum of sampled MSHR occupancy. */

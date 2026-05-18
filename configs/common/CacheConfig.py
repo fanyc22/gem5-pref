@@ -115,6 +115,10 @@ def _get_cache_opts(level, options):
                 "ucva_prefetch_governor_threshold",
             "l2_ucva_prefetch_governor_regret_reward":
                 "ucva_prefetch_governor_regret_reward",
+            "l2_ucva_prefetch_issue_benefit_weight":
+                "ucva_prefetch_issue_benefit_weight",
+            "l2_ucva_prefetch_admission_benefit_weight":
+                "ucva_prefetch_admission_benefit_weight",
             "l2_ucva_mshr_admission_price":
                 "ucva_mshr_admission_price",
             "l2_ucva_dynamic_mshr_price_initial":
