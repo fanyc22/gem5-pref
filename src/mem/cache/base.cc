@@ -206,6 +206,7 @@ BaseCache::resetStats()
     ClockedObject::resetStats();
 
     ucvaOutstandingPrefetchMshrs = 0;
+    ucvaOutstandingPrefetchMshrBlocks.clear();
     ucvaEvictedUnusedPrefetches.clear();
     ucvaBypassedHardwarePrefetches.clear();
     ucvaGovernedHardwarePrefetches.clear();
@@ -695,7 +696,10 @@ BaseCache::recordUcvaMshrAllocation(PacketPtr pkt)
         stats.ucvaDemandMshrAllocations++;
     } else if (pkt->cmd.isHWPrefetch()) {
         stats.ucvaHardwarePrefetchMshrAllocations++;
-        ucvaOutstandingPrefetchMshrs++;
+        const Addr blk_addr = pkt->getBlockAddr(blkSize);
+        if (ucvaOutstandingPrefetchMshrBlocks.insert(blk_addr).second) {
+            ucvaOutstandingPrefetchMshrs++;
+        }
     }
     recordUcvaMshrOccupancySample();
 }
@@ -703,12 +707,13 @@ BaseCache::recordUcvaMshrAllocation(PacketPtr pkt)
 void
 BaseCache::recordUcvaMshrDeallocation(MSHR *mshr)
 {
-    if (!mshr || !mshr->hasTargets()) {
+    if (!mshr) {
         return;
     }
 
-    const auto *target = mshr->getTarget();
-    if (target->pkt && target->pkt->cmd == MemCmd::HardPFReq) {
+    const auto it = ucvaOutstandingPrefetchMshrBlocks.find(mshr->blkAddr);
+    if (it != ucvaOutstandingPrefetchMshrBlocks.end()) {
+        ucvaOutstandingPrefetchMshrBlocks.erase(it);
         if (ucvaOutstandingPrefetchMshrs > 0) {
             ucvaOutstandingPrefetchMshrs--;
         }

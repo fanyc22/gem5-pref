@@ -1007,6 +1007,9 @@ class BaseCache : public ClockedObject
     /** Number of outstanding MSHRs whose initial target is a prefetch. */
     unsigned ucvaOutstandingPrefetchMshrs = 0;
 
+    /** Block addresses of outstanding MSHRs initially allocated by prefetches. */
+    std::unordered_set<Addr> ucvaOutstandingPrefetchMshrBlocks;
+
     /** Admission attribution carried by deferred regret feedback. */
     struct UcvaAdmissionTrace
     {
