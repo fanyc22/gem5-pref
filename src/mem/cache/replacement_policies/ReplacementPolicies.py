@@ -175,3 +175,26 @@ class WeightedLRURP(LRURP):
     type = "WeightedLRURP"
     cxx_class = "gem5::replacement_policy::WeightedLRU"
     cxx_header = "mem/cache/replacement_policies/weighted_lru_rp.hh"
+
+
+class UCVARP(BRRIPRP):
+    type = "UCVARP"
+    cxx_class = "gem5::replacement_policy::UCVA"
+    cxx_header = "mem/cache/replacement_policies/ucva_rp.hh"
+
+    demand_insert_rrpv = Param.Unsigned(1, "RRPV for demand-filled lines")
+    prefetch_insert_rrpv = Param.Unsigned(
+        3, "RRPV for lines known to be hardware-prefetch-filled"
+    )
+    demand_touch_rrpv = Param.Unsigned(0, "RRPV after a demand hit")
+    prefetch_touch_rrpv = Param.Unsigned(2, "RRPV after a prefetch hit")
+    rrpv_weight = Param.Int(4, "Weight for RRIP age in victim priority")
+    unused_prefetch_evict_bias = Param.Int(
+        5, "Victim-priority boost for unused hardware prefetch lines"
+    )
+    used_line_protect_bias = Param.Int(
+        6, "Victim-priority penalty for demand-touched lines"
+    )
+    demand_fill_protect_bias = Param.Int(
+        2, "Victim-priority penalty for demand-filled but untouched lines"
+    )
