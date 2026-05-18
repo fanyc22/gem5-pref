@@ -49,7 +49,9 @@
 #include <cassert>
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 #include "base/addr_range.hh"
 #include "base/compiler.hh"
@@ -794,6 +796,7 @@ class BaseCache : public ClockedObject
     Addr ucvaBlockKey(Addr block_addr, bool is_secure) const;
     Addr ucvaBlockKey(PacketPtr pkt) const;
     Addr ucvaBlockKey(CacheBlk *blk);
+    Addr ucvaPrefetchAdmissionSignature(PacketPtr pkt, MSHR *mshr) const;
     void recordUcvaDemandTouch(PacketPtr pkt, CacheBlk *blk);
     void recordUcvaDemandMiss(PacketPtr pkt);
     void recordUcvaFill(PacketPtr pkt, CacheBlk *blk, MSHR *mshr);
@@ -802,6 +805,8 @@ class BaseCache : public ClockedObject
     void recordUcvaMshrDeallocation(MSHR *mshr);
     void recordUcvaMshrOccupancySample();
     void updateUcvaPrefetchAdmissionCounter(int delta);
+    void updateUcvaPrefetchAdmissionCounter(Addr signature, int delta);
+    int ucvaPrefetchAdmissionCounterFor(Addr signature);
     int ucvaVictimAdmissionValue(CacheBlk *blk) const;
     bool isUcvaHardwarePrefetchFill(PacketPtr pkt, MSHR *mshr) const;
     bool shouldUcvaBypassAdmission(
@@ -1001,14 +1006,31 @@ class BaseCache : public ClockedObject
     /** Diagnostic set of unused prefetched lines that were evicted. */
     std::unordered_set<Addr> ucvaEvictedUnusedPrefetches;
 
-    /** Diagnostic set of hardware prefetch fills bypassed by UCVA. */
-    std::unordered_set<Addr> ucvaBypassedHardwarePrefetches;
+    /** Diagnostic map of hardware prefetch fills bypassed by UCVA. */
+    std::unordered_map<Addr, Addr> ucvaBypassedHardwarePrefetches;
+
+    /** Direct-mapped admission confidence entry. */
+    struct UcvaAdmissionEntry
+    {
+        bool valid = false;
+        Addr signature = 0;
+        int counter = 0;
+    };
+
+    /** Hardware-friendly direct-mapped admission confidence table. */
+    std::vector<UcvaAdmissionEntry> ucvaAdmissionTable;
 
     /** Online admission confidence for hardware prefetch fills. */
     int ucvaPrefetchAdmissionCounter;
 
     /** Enable the Stage-4 UCVA hardware-prefetch admission policy. */
     const bool ucvaAdmissionControl;
+
+    /** Use per-signature admission counters instead of one global counter. */
+    const bool ucvaSignatureAdmissionControl;
+
+    /** Number of direct-mapped per-signature admission entries. */
+    const unsigned ucvaAdmissionTableEntries;
 
     /** Initial value for the hardware-prefetch admission counter. */
     const int ucvaPrefetchAdmissionInitial;
@@ -1024,6 +1046,9 @@ class BaseCache : public ClockedObject
 
     /** Counter penalty when a hardware-prefetched line is evicted unused. */
     const int ucvaPrefetchUnusedPenalty;
+
+    /** Counter reward when a bypassed prefetch is later demanded. */
+    const int ucvaPrefetchBypassRegretReward;
 
     /** Victim value for a demand-touched line in admission comparison. */
     const int ucvaDemandTouchedVictimValue;
@@ -1239,6 +1264,12 @@ class BaseCache : public ClockedObject
         statistics::Scalar ucvaHardwarePrefetchAdmissionBypassBytes;
         /** UCVA diagnostic: demand misses to previously bypassed prefetches. */
         statistics::Scalar ucvaDemandMissesToBypassedPrefetches;
+        /** UCVA diagnostic: per-signature admission table hits. */
+        statistics::Scalar ucvaAdmissionTableHits;
+        /** UCVA diagnostic: per-signature admission table misses. */
+        statistics::Scalar ucvaAdmissionTableMisses;
+        /** UCVA diagnostic: admission counter updates from bypass regret. */
+        statistics::Scalar ucvaAdmissionRegretUpdates;
         /** UCVA diagnostic: MSHR occupancy samples. */
         statistics::Scalar ucvaMshrOccupancySamples;
         /** UCVA diagnostic: sum of sampled MSHR occupancy. */

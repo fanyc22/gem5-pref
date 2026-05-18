@@ -176,6 +176,13 @@ class BaseCache(ClockedObject):
     ucva_prefetch_admission_initial = Param.Int(
         8, "Initial UCVA hardware-prefetch admission confidence"
     )
+    ucva_signature_admission_control = Param.Bool(
+        False,
+        "Use per-signature UCVA admission counters instead of one global counter",
+    )
+    ucva_admission_table_entries = Param.Unsigned(
+        256, "Number of direct-mapped UCVA per-signature admission entries"
+    )
     ucva_prefetch_admission_counter_max = Param.Int(
         31, "Saturating magnitude for UCVA hardware-prefetch admission confidence"
     )
@@ -187,6 +194,9 @@ class BaseCache(ClockedObject):
     )
     ucva_prefetch_unused_penalty = Param.Int(
         1, "Admission confidence penalty for an unused hardware-prefetched line"
+    )
+    ucva_prefetch_bypass_regret_reward = Param.Int(
+        16, "Admission confidence reward for a bypassed prefetch later demanded"
     )
     ucva_demand_touched_victim_value = Param.Int(
         12, "Admission victim value for a demand-touched line"

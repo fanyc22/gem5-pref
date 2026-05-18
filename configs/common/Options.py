@@ -376,10 +376,27 @@ def addCommonOptions(parser, default_isa: Optional[ISA] = None):
         help="initial UCVA hardware-prefetch admission confidence for the L2 cache",
     )
     parser.add_argument(
+        "--l2-ucva-signature-admission-control",
+        action="store_true",
+        help="use per-signature UCVA admission counters in the L2 cache",
+    )
+    parser.add_argument(
+        "--l2-ucva-admission-table-entries",
+        type=int,
+        default=None,
+        help="number of L2 UCVA per-signature admission table entries",
+    )
+    parser.add_argument(
         "--l2-ucva-prefetch-admission-threshold",
         type=int,
         default=None,
         help="minimum UCVA value required to admit L2 hardware prefetch fills",
+    )
+    parser.add_argument(
+        "--l2-ucva-prefetch-bypass-regret-reward",
+        type=int,
+        default=None,
+        help="reward applied when a bypassed L2 hardware prefetch is later demanded",
     )
     parser.add_argument(
         "--l2-ucva-mshr-admission-price",

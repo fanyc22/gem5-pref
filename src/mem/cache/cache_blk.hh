@@ -187,6 +187,9 @@ class CacheBlk : public TaggedEntry
         }
         setUcvaSourceClass(other.ucvaSourceClass());
         setUcvaAdmissionProvenance(other.ucvaAdmissionProvenance());
+        if (other.hasUcvaAdmissionSignature()) {
+            setUcvaAdmissionSignature(other.ucvaAdmissionSignature());
+        }
         setCoherenceBits(other.coherence);
         setTaskId(other.getTaskId());
         setPartitionId(other.getPartitionId());
@@ -299,11 +302,30 @@ class CacheBlk : public TaggedEntry
         _ucvaAdmissionProvenance = provenance;
     }
 
+    bool hasUcvaAdmissionSignature() const
+    {
+        return _ucvaAdmissionSignatureValid;
+    }
+
+    Addr ucvaAdmissionSignature() const
+    {
+        assert(hasUcvaAdmissionSignature());
+        return _ucvaAdmissionSignature;
+    }
+
+    void setUcvaAdmissionSignature(Addr signature)
+    {
+        _ucvaAdmissionSignatureValid = true;
+        _ucvaAdmissionSignature = signature;
+    }
+
     void clearUcvaMetadata()
     {
         _ucvaDemandTouched = false;
         _ucvaSourceClass = UcvaUnknownSource;
         _ucvaAdmissionProvenance = UcvaUnknownAdmission;
+        _ucvaAdmissionSignatureValid = false;
+        _ucvaAdmissionSignature = 0;
     }
 
     /**
@@ -561,6 +583,12 @@ class CacheBlk : public TaggedEntry
 
     /** Diagnostic admission provenance for UCVA evaluation. */
     uint8_t _ucvaAdmissionProvenance = UcvaUnknownAdmission;
+
+    /** Diagnostic admission signature for UCVA feedback attribution. */
+    bool _ucvaAdmissionSignatureValid = false;
+
+    /** Compact signature used by UCVA admission feedback. */
+    Addr _ucvaAdmissionSignature = 0;
 };
 
 /**

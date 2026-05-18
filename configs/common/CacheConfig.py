@@ -91,12 +91,18 @@ def _get_cache_opts(level, options):
     if level == "l2":
         if getattr(options, "l2_ucva_admission_control", False):
             opts["ucva_admission_control"] = True
+        if getattr(options, "l2_ucva_signature_admission_control", False):
+            opts["ucva_signature_admission_control"] = True
 
         ucva_param_map = {
             "l2_ucva_prefetch_admission_initial":
                 "ucva_prefetch_admission_initial",
+            "l2_ucva_admission_table_entries":
+                "ucva_admission_table_entries",
             "l2_ucva_prefetch_admission_threshold":
                 "ucva_prefetch_admission_threshold",
+            "l2_ucva_prefetch_bypass_regret_reward":
+                "ucva_prefetch_bypass_regret_reward",
             "l2_ucva_mshr_admission_price":
                 "ucva_mshr_admission_price",
         }

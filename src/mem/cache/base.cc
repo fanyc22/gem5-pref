@@ -114,13 +114,17 @@ BaseCache::BaseCache(const BaseCacheParams &p, unsigned blk_size)
       blocked(0),
       order(0),
       noTargetMSHR(nullptr),
+      ucvaAdmissionTable(p.ucva_admission_table_entries),
       ucvaPrefetchAdmissionCounter(p.ucva_prefetch_admission_initial),
       ucvaAdmissionControl(p.ucva_admission_control),
+      ucvaSignatureAdmissionControl(p.ucva_signature_admission_control),
+      ucvaAdmissionTableEntries(p.ucva_admission_table_entries),
       ucvaPrefetchAdmissionInitial(p.ucva_prefetch_admission_initial),
       ucvaPrefetchAdmissionCounterMax(p.ucva_prefetch_admission_counter_max),
       ucvaPrefetchAdmissionThreshold(p.ucva_prefetch_admission_threshold),
       ucvaPrefetchUsefulReward(p.ucva_prefetch_useful_reward),
       ucvaPrefetchUnusedPenalty(p.ucva_prefetch_unused_penalty),
+      ucvaPrefetchBypassRegretReward(p.ucva_prefetch_bypass_regret_reward),
       ucvaDemandTouchedVictimValue(p.ucva_demand_touched_victim_value),
       ucvaDemandFillVictimValue(p.ucva_demand_fill_victim_value),
       ucvaUnusedPrefetchVictimValue(p.ucva_unused_prefetch_victim_value),
@@ -170,6 +174,11 @@ BaseCache::resetStats()
     ucvaEvictedUnusedPrefetches.clear();
     ucvaBypassedHardwarePrefetches.clear();
     ucvaPrefetchAdmissionCounter = ucvaPrefetchAdmissionInitial;
+    for (auto &entry: ucvaAdmissionTable) {
+        entry.valid = false;
+        entry.signature = 0;
+        entry.counter = ucvaPrefetchAdmissionInitial;
+    }
     tags->forEachBlk([](CacheBlk &blk) { blk.clearUcvaMetadata(); });
     tempBlock->clearUcvaMetadata();
 }
@@ -260,6 +269,22 @@ BaseCache::ucvaBlockKey(CacheBlk *blk)
     return ucvaBlockKey(regenerateBlkAddr(blk), blk->isSecure());
 }
 
+Addr
+BaseCache::ucvaPrefetchAdmissionSignature(PacketPtr pkt, MSHR *mshr) const
+{
+    const auto *target = (mshr && mshr->hasTargets()) ? mshr->getTarget() :
+        nullptr;
+    PacketPtr source_pkt = (target && target->pkt) ? target->pkt : pkt;
+    if (!source_pkt || !source_pkt->req) {
+        return 0;
+    }
+
+    const Addr requestor = static_cast<Addr>(source_pkt->req->requestorId());
+    const Addr pc = source_pkt->req->hasPC() ?
+        (source_pkt->req->getPC() >> 2) : (pkt ? pkt->getBlockAddr(blkSize) : 0);
+    return pc ^ (requestor << 48);
+}
+
 void
 BaseCache::recordUcvaDemandTouch(PacketPtr pkt, CacheBlk *blk)
 {
@@ -271,7 +296,12 @@ BaseCache::recordUcvaDemandTouch(PacketPtr pkt, CacheBlk *blk)
     if (!blk->ucvaDemandTouched()) {
         if (blk->ucvaSourceClass() == CacheBlk::UcvaHardwarePrefetchFill) {
             stats.ucvaUsefulPrefetchTouches++;
-            updateUcvaPrefetchAdmissionCounter(ucvaPrefetchUsefulReward);
+            if (blk->hasUcvaAdmissionSignature()) {
+                updateUcvaPrefetchAdmissionCounter(
+                    blk->ucvaAdmissionSignature(), ucvaPrefetchUsefulReward);
+            } else {
+                updateUcvaPrefetchAdmissionCounter(ucvaPrefetchUsefulReward);
+            }
         }
         blk->markUcvaDemandTouched();
     }
@@ -294,6 +324,9 @@ BaseCache::recordUcvaDemandMiss(PacketPtr pkt)
     auto bypass_it = ucvaBypassedHardwarePrefetches.find(key);
     if (bypass_it != ucvaBypassedHardwarePrefetches.end()) {
         stats.ucvaDemandMissesToBypassedPrefetches++;
+        updateUcvaPrefetchAdmissionCounter(
+            bypass_it->second, ucvaPrefetchBypassRegretReward);
+        stats.ucvaAdmissionRegretUpdates++;
         ucvaBypassedHardwarePrefetches.erase(bypass_it);
     }
 }
@@ -318,6 +351,8 @@ BaseCache::recordUcvaFill(PacketPtr pkt, CacheBlk *blk, MSHR *mshr)
         blk->setUcvaSourceClass(CacheBlk::UcvaHardwarePrefetchFill);
         blk->setUcvaAdmissionProvenance(
             CacheBlk::UcvaHardwarePrefetchAdmission);
+        blk->setUcvaAdmissionSignature(
+            ucvaPrefetchAdmissionSignature(pkt, mshr));
         stats.ucvaHardwarePrefetchFills++;
         stats.ucvaHardwarePrefetchFillBytes += blkSize;
     } else if (from_sw_prefetch) {
@@ -356,7 +391,13 @@ BaseCache::recordUcvaEviction(CacheBlk *blk)
             stats.ucvaUsefulPrefetchEvictions++;
         } else {
             stats.ucvaUnusedPrefetchEvictions++;
-            updateUcvaPrefetchAdmissionCounter(-ucvaPrefetchUnusedPenalty);
+            if (blk->hasUcvaAdmissionSignature()) {
+                updateUcvaPrefetchAdmissionCounter(
+                    blk->ucvaAdmissionSignature(),
+                    -ucvaPrefetchUnusedPenalty);
+            } else {
+                updateUcvaPrefetchAdmissionCounter(-ucvaPrefetchUnusedPenalty);
+            }
             ucvaEvictedUnusedPrefetches.insert(ucvaBlockKey(blk));
         }
     }
@@ -373,6 +414,53 @@ BaseCache::updateUcvaPrefetchAdmissionCounter(int delta)
         ucvaPrefetchAdmissionCounter = std::max(
             ucvaPrefetchAdmissionCounter + delta,
             -ucvaPrefetchAdmissionCounterMax);
+    }
+}
+
+int
+BaseCache::ucvaPrefetchAdmissionCounterFor(Addr signature)
+{
+    if (!ucvaSignatureAdmissionControl || ucvaAdmissionTable.empty()) {
+        return ucvaPrefetchAdmissionCounter;
+    }
+
+    auto &entry = ucvaAdmissionTable[signature % ucvaAdmissionTable.size()];
+    if (!entry.valid || entry.signature != signature) {
+        entry.valid = true;
+        entry.signature = signature;
+        entry.counter = ucvaPrefetchAdmissionInitial;
+        stats.ucvaAdmissionTableMisses++;
+    } else {
+        stats.ucvaAdmissionTableHits++;
+    }
+
+    return entry.counter;
+}
+
+void
+BaseCache::updateUcvaPrefetchAdmissionCounter(Addr signature, int delta)
+{
+    if (!ucvaSignatureAdmissionControl || ucvaAdmissionTable.empty()) {
+        updateUcvaPrefetchAdmissionCounter(delta);
+        return;
+    }
+
+    auto &entry = ucvaAdmissionTable[signature % ucvaAdmissionTable.size()];
+    if (!entry.valid || entry.signature != signature) {
+        entry.valid = true;
+        entry.signature = signature;
+        entry.counter = ucvaPrefetchAdmissionInitial;
+        stats.ucvaAdmissionTableMisses++;
+    } else {
+        stats.ucvaAdmissionTableHits++;
+    }
+
+    if (delta > 0) {
+        entry.counter = std::min(
+            entry.counter + delta, ucvaPrefetchAdmissionCounterMax);
+    } else if (delta < 0) {
+        entry.counter = std::max(
+            entry.counter + delta, -ucvaPrefetchAdmissionCounterMax);
     }
 }
 
@@ -414,7 +502,8 @@ BaseCache::shouldUcvaBypassAdmission(
         return false;
     }
 
-    const int incoming_value = ucvaPrefetchAdmissionCounter -
+    const Addr signature = ucvaPrefetchAdmissionSignature(pkt, mshr);
+    const int incoming_value = ucvaPrefetchAdmissionCounterFor(signature) -
         static_cast<int>(mshrQueue.numAllocated()) * ucvaMshrAdmissionPrice;
     const int victim_value = ucvaVictimAdmissionValue(victim);
     const bool bypass = incoming_value <= ucvaPrefetchAdmissionThreshold ||
@@ -423,7 +512,7 @@ BaseCache::shouldUcvaBypassAdmission(
     if (bypass) {
         stats.ucvaHardwarePrefetchAdmissionBypasses++;
         stats.ucvaHardwarePrefetchAdmissionBypassBytes += blkSize;
-        ucvaBypassedHardwarePrefetches.insert(ucvaBlockKey(pkt));
+        ucvaBypassedHardwarePrefetches[ucvaBlockKey(pkt)] = signature;
     }
 
     return bypass;
@@ -2656,6 +2745,12 @@ BaseCache::CacheStats::CacheStats(BaseCache &c)
              "UCVA diagnostic bytes bypassed at hardware prefetch admission"),
     ADD_STAT(ucvaDemandMissesToBypassedPrefetches, statistics::units::Count::get(),
              "UCVA diagnostic demand misses to previously bypassed hardware prefetches"),
+    ADD_STAT(ucvaAdmissionTableHits, statistics::units::Count::get(),
+             "UCVA diagnostic per-signature admission table hits"),
+    ADD_STAT(ucvaAdmissionTableMisses, statistics::units::Count::get(),
+             "UCVA diagnostic per-signature admission table misses"),
+    ADD_STAT(ucvaAdmissionRegretUpdates, statistics::units::Count::get(),
+             "UCVA diagnostic admission counter updates from bypass regret"),
     ADD_STAT(ucvaMshrOccupancySamples, statistics::units::Count::get(),
              "UCVA diagnostic MSHR occupancy samples"),
     ADD_STAT(ucvaMshrOccupancyTotal, statistics::units::Count::get(),
