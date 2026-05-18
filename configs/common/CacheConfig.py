@@ -57,6 +57,14 @@ def _get_hwp(hwp_option):
     return hwpClass()
 
 
+def _get_replacement_policy(rp_option):
+    if rp_option == None:
+        return None
+
+    rpClass = ObjectList.rp_list.get(rp_option)
+    return rpClass()
+
+
 def _get_cache_opts(level, options):
     opts = {}
 
@@ -71,6 +79,14 @@ def _get_cache_opts(level, options):
     prefetcher_attr = f"{level}_hwp_type"
     if hasattr(options, prefetcher_attr):
         opts["prefetcher"] = _get_hwp(getattr(options, prefetcher_attr))
+
+    replacement_policy_attr = f"{level}_rp_type"
+    if hasattr(options, replacement_policy_attr):
+        replacement_policy = _get_replacement_policy(
+            getattr(options, replacement_policy_attr)
+        )
+        if replacement_policy is not None:
+            opts["replacement_policy"] = replacement_policy
 
     return opts
 
