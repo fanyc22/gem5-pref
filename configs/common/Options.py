@@ -433,6 +433,47 @@ def addCommonOptions(parser, default_isa: Optional[ISA] = None):
         default=None,
         help="resource price per allocated MSHR for L2 UCVA prefetch admission",
     )
+    parser.add_argument(
+        "--l2-ucva-dynamic-mshr-price-control",
+        action="store_true",
+        help="enable online adjustment of the L2 UCVA MSHR resource price",
+    )
+    parser.add_argument(
+        "--l2-ucva-dynamic-mshr-price-initial",
+        type=int,
+        default=None,
+        help="initial dynamic component of the L2 UCVA MSHR resource price",
+    )
+    parser.add_argument(
+        "--l2-ucva-dynamic-mshr-price-max",
+        type=int,
+        default=None,
+        help="maximum dynamic component of the L2 UCVA MSHR resource price",
+    )
+    parser.add_argument(
+        "--l2-ucva-dynamic-mshr-price-increase-step",
+        type=int,
+        default=None,
+        help="dynamic L2 MSHR price increase on demand-full prefetch pressure",
+    )
+    parser.add_argument(
+        "--l2-ucva-dynamic-mshr-price-decay-step",
+        type=int,
+        default=None,
+        help="dynamic L2 MSHR price decrease when pressure remains low",
+    )
+    parser.add_argument(
+        "--l2-ucva-dynamic-mshr-price-decay-interval",
+        type=int,
+        default=None,
+        help="low-pressure samples before the dynamic L2 MSHR price decays",
+    )
+    parser.add_argument(
+        "--l2-ucva-dynamic-mshr-price-low-watermark",
+        type=int,
+        default=None,
+        help="MSHR occupancy at or below which the dynamic L2 price may decay",
+    )
     parser.add_argument("--checker", action="store_true")
     parser.add_argument(
         "--cpu-clock",

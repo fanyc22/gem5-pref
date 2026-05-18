@@ -116,6 +116,10 @@ BaseCache::BaseCache(const BaseCacheParams &p, unsigned blk_size)
       noTargetMSHR(nullptr),
       ucvaAdmissionTable(p.ucva_admission_table_entries),
       ucvaPrefetchAdmissionCounter(p.ucva_prefetch_admission_initial),
+      ucvaDynamicMshrPrice(std::min(
+          std::max(p.ucva_dynamic_mshr_price_initial, 0),
+          std::max(p.ucva_dynamic_mshr_price_max, 0))),
+      ucvaDynamicMshrPriceDecaySamples(0),
       ucvaAdmissionControl(p.ucva_admission_control),
       ucvaSignatureAdmissionControl(p.ucva_signature_admission_control),
       ucvaAdmissionSignatureMode(p.ucva_admission_signature_mode),
@@ -136,6 +140,16 @@ BaseCache::BaseCache(const BaseCacheParams &p, unsigned blk_size)
       ucvaDemandFillVictimValue(p.ucva_demand_fill_victim_value),
       ucvaUnusedPrefetchVictimValue(p.ucva_unused_prefetch_victim_value),
       ucvaMshrAdmissionPrice(p.ucva_mshr_admission_price),
+      ucvaDynamicMshrPriceControl(p.ucva_dynamic_mshr_price_control),
+      ucvaDynamicMshrPriceInitial(p.ucva_dynamic_mshr_price_initial),
+      ucvaDynamicMshrPriceMax(p.ucva_dynamic_mshr_price_max),
+      ucvaDynamicMshrPriceIncreaseStep(
+          p.ucva_dynamic_mshr_price_increase_step),
+      ucvaDynamicMshrPriceDecayStep(p.ucva_dynamic_mshr_price_decay_step),
+      ucvaDynamicMshrPriceDecayInterval(
+          p.ucva_dynamic_mshr_price_decay_interval),
+      ucvaDynamicMshrPriceLowWatermark(
+          p.ucva_dynamic_mshr_price_low_watermark),
       missCount(p.max_miss_count),
       addrRanges(p.addr_ranges.begin(), p.addr_ranges.end()),
       system(p.system),
@@ -155,6 +169,14 @@ BaseCache::BaseCache(const BaseCacheParams &p, unsigned blk_size)
         fatal("unsupported UCVA admission signature mode: %s",
               ucvaAdmissionSignatureMode.c_str());
     }
+    fatal_if(ucvaDynamicMshrPriceInitial < 0,
+        "UCVA dynamic MSHR price initial value must be non-negative");
+    fatal_if(ucvaDynamicMshrPriceMax < 0,
+        "UCVA dynamic MSHR price maximum must be non-negative");
+    fatal_if(ucvaDynamicMshrPriceIncreaseStep < 0,
+        "UCVA dynamic MSHR price increase step must be non-negative");
+    fatal_if(ucvaDynamicMshrPriceDecayStep < 0,
+        "UCVA dynamic MSHR price decay step must be non-negative");
 
     tempBlock = new TempCacheBlk(blkSize,
         genTagExtractor(tags->params().indexing_policy));
@@ -188,6 +210,10 @@ BaseCache::resetStats()
     ucvaBypassedHardwarePrefetches.clear();
     ucvaGovernedHardwarePrefetches.clear();
     ucvaPrefetchAdmissionCounter = ucvaPrefetchAdmissionInitial;
+    ucvaDynamicMshrPrice = std::min(
+        std::max(ucvaDynamicMshrPriceInitial, 0),
+        std::max(ucvaDynamicMshrPriceMax, 0));
+    ucvaDynamicMshrPriceDecaySamples = 0;
     for (auto &entry: ucvaAdmissionTable) {
         entry.valid = false;
         entry.signature = 0;
@@ -304,6 +330,57 @@ BaseCache::ucvaPrefetchAdmissionSignature(PacketPtr pkt, MSHR *mshr) const
     return signature;
 }
 
+int
+BaseCache::ucvaEffectiveMshrAdmissionPrice() const
+{
+    if (!ucvaDynamicMshrPriceControl) {
+        return ucvaMshrAdmissionPrice;
+    }
+    return ucvaMshrAdmissionPrice + ucvaDynamicMshrPrice;
+}
+
+void
+BaseCache::increaseUcvaDynamicMshrPrice()
+{
+    if (!ucvaDynamicMshrPriceControl ||
+        ucvaDynamicMshrPriceIncreaseStep <= 0 ||
+        ucvaDynamicMshrPrice >= ucvaDynamicMshrPriceMax) {
+        return;
+    }
+
+    ucvaDynamicMshrPrice = std::min(
+        ucvaDynamicMshrPrice + ucvaDynamicMshrPriceIncreaseStep,
+        ucvaDynamicMshrPriceMax);
+    ucvaDynamicMshrPriceDecaySamples = 0;
+    stats.ucvaDynamicMshrPriceIncreases++;
+}
+
+void
+BaseCache::maybeDecayUcvaDynamicMshrPrice()
+{
+    if (!ucvaDynamicMshrPriceControl ||
+        ucvaDynamicMshrPriceDecayStep <= 0 ||
+        ucvaDynamicMshrPriceDecayInterval == 0 ||
+        ucvaDynamicMshrPrice == 0) {
+        return;
+    }
+
+    if (mshrQueue.numAllocated() > ucvaDynamicMshrPriceLowWatermark) {
+        ucvaDynamicMshrPriceDecaySamples = 0;
+        return;
+    }
+
+    ucvaDynamicMshrPriceDecaySamples++;
+    if (ucvaDynamicMshrPriceDecaySamples < ucvaDynamicMshrPriceDecayInterval) {
+        return;
+    }
+
+    ucvaDynamicMshrPrice = std::max(
+        ucvaDynamicMshrPrice - ucvaDynamicMshrPriceDecayStep, 0);
+    ucvaDynamicMshrPriceDecaySamples = 0;
+    stats.ucvaDynamicMshrPriceDecreases++;
+}
+
 bool
 BaseCache::shouldUcvaDropPrefetchIssue(PacketPtr pkt)
 {
@@ -313,7 +390,8 @@ BaseCache::shouldUcvaDropPrefetchIssue(PacketPtr pkt)
 
     const Addr signature = ucvaPrefetchAdmissionSignature(pkt, nullptr);
     const int incoming_value = ucvaPrefetchAdmissionCounterFor(signature) -
-        static_cast<int>(mshrQueue.numAllocated()) * ucvaMshrAdmissionPrice;
+        static_cast<int>(mshrQueue.numAllocated()) *
+        ucvaEffectiveMshrAdmissionPrice();
 
     if (incoming_value > ucvaPrefetchGovernorThreshold) {
         return false;
@@ -576,7 +654,8 @@ BaseCache::shouldUcvaBypassAdmission(
 
     const Addr signature = ucvaPrefetchAdmissionSignature(pkt, mshr);
     const int incoming_value = ucvaPrefetchAdmissionCounterFor(signature) -
-        static_cast<int>(mshrQueue.numAllocated()) * ucvaMshrAdmissionPrice;
+        static_cast<int>(mshrQueue.numAllocated()) *
+        ucvaEffectiveMshrAdmissionPrice();
     const int victim_value = ucvaVictimAdmissionValue(victim);
     const bool bypass = incoming_value <= ucvaPrefetchAdmissionThreshold ||
         incoming_value < victim_value;
@@ -637,8 +716,13 @@ BaseCache::recordUcvaMshrDeallocation(MSHR *mshr)
 void
 BaseCache::recordUcvaMshrOccupancySample()
 {
+    maybeDecayUcvaDynamicMshrPrice();
     stats.ucvaMshrOccupancySamples++;
     stats.ucvaMshrOccupancyTotal += mshrQueue.numAllocated();
+    if (ucvaDynamicMshrPriceControl) {
+        stats.ucvaDynamicMshrPriceSamples++;
+        stats.ucvaDynamicMshrPriceTotal += ucvaDynamicMshrPrice;
+    }
 }
 
 bool
@@ -2841,6 +2925,14 @@ BaseCache::CacheStats::CacheStats(BaseCache &c)
              "UCVA diagnostic MSHR occupancy samples"),
     ADD_STAT(ucvaMshrOccupancyTotal, statistics::units::Count::get(),
              "UCVA diagnostic sum of sampled MSHR occupancy"),
+    ADD_STAT(ucvaDynamicMshrPriceIncreases, statistics::units::Count::get(),
+             "UCVA diagnostic dynamic MSHR price increases"),
+    ADD_STAT(ucvaDynamicMshrPriceDecreases, statistics::units::Count::get(),
+             "UCVA diagnostic dynamic MSHR price decreases"),
+    ADD_STAT(ucvaDynamicMshrPriceSamples, statistics::units::Count::get(),
+             "UCVA diagnostic dynamic MSHR price samples"),
+    ADD_STAT(ucvaDynamicMshrPriceTotal, statistics::units::Count::get(),
+             "UCVA diagnostic sum of sampled dynamic MSHR prices"),
     ADD_STAT(dataExpansions, statistics::units::Count::get(),
              "number of data expansions"),
     ADD_STAT(dataContractions, statistics::units::Count::get(),

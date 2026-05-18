@@ -805,6 +805,9 @@ class BaseCache : public ClockedObject
     void recordUcvaMshrAllocation(PacketPtr pkt);
     void recordUcvaMshrDeallocation(MSHR *mshr);
     void recordUcvaMshrOccupancySample();
+    int ucvaEffectiveMshrAdmissionPrice() const;
+    void increaseUcvaDynamicMshrPrice();
+    void maybeDecayUcvaDynamicMshrPrice();
     void updateUcvaPrefetchAdmissionCounter(int delta);
     void updateUcvaPrefetchAdmissionCounter(Addr signature, int delta);
     int ucvaPrefetchAdmissionCounterFor(Addr signature);
@@ -1034,6 +1037,12 @@ class BaseCache : public ClockedObject
     /** Online admission confidence for hardware prefetch fills. */
     int ucvaPrefetchAdmissionCounter;
 
+    /** Runtime dynamic component of the MSHR resource price. */
+    int ucvaDynamicMshrPrice;
+
+    /** Low-pressure samples since the last dynamic MSHR price decay. */
+    unsigned ucvaDynamicMshrPriceDecaySamples;
+
     /** Enable the Stage-4 UCVA hardware-prefetch admission policy. */
     const bool ucvaAdmissionControl;
 
@@ -1087,6 +1096,27 @@ class BaseCache : public ClockedObject
 
     /** Resource price charged per currently allocated MSHR. */
     const int ucvaMshrAdmissionPrice;
+
+    /** Enable online adjustment of the MSHR resource price. */
+    const bool ucvaDynamicMshrPriceControl;
+
+    /** Initial dynamic component of the MSHR resource price. */
+    const int ucvaDynamicMshrPriceInitial;
+
+    /** Maximum dynamic component of the MSHR resource price. */
+    const int ucvaDynamicMshrPriceMax;
+
+    /** Dynamic MSHR price increase on demand-full prefetch pressure. */
+    const int ucvaDynamicMshrPriceIncreaseStep;
+
+    /** Dynamic MSHR price decrease when pressure remains low. */
+    const int ucvaDynamicMshrPriceDecayStep;
+
+    /** Low-pressure occupancy samples before dynamic price decay. */
+    const unsigned ucvaDynamicMshrPriceDecayInterval;
+
+    /** MSHR occupancy at or below which dynamic price may decay. */
+    const unsigned ucvaDynamicMshrPriceLowWatermark;
 
     /** The number of misses to trigger an exit event. */
     Counter missCount;
@@ -1310,6 +1340,14 @@ class BaseCache : public ClockedObject
         statistics::Scalar ucvaMshrOccupancySamples;
         /** UCVA diagnostic: sum of sampled MSHR occupancy. */
         statistics::Scalar ucvaMshrOccupancyTotal;
+        /** UCVA diagnostic: dynamic MSHR price increases. */
+        statistics::Scalar ucvaDynamicMshrPriceIncreases;
+        /** UCVA diagnostic: dynamic MSHR price decreases. */
+        statistics::Scalar ucvaDynamicMshrPriceDecreases;
+        /** UCVA diagnostic: dynamic MSHR price samples. */
+        statistics::Scalar ucvaDynamicMshrPriceSamples;
+        /** UCVA diagnostic: sum of sampled dynamic MSHR prices. */
+        statistics::Scalar ucvaDynamicMshrPriceTotal;
 
         /** Number of data expansions. */
         statistics::Scalar dataExpansions;
@@ -1362,6 +1400,7 @@ class BaseCache : public ClockedObject
                 stats.ucvaDemandMshrFullEvents++;
                 if (ucvaOutstandingPrefetchMshrs > 0) {
                     stats.ucvaDemandMshrFullWithPrefetch++;
+                    increaseUcvaDynamicMshrPrice();
                 }
             } else if (pkt->cmd.isHWPrefetch()) {
                 stats.ucvaPrefetchMshrFullEvents++;

@@ -95,6 +95,8 @@ def _get_cache_opts(level, options):
             opts["ucva_signature_admission_control"] = True
         if getattr(options, "l2_ucva_prefetch_governor_control", False):
             opts["ucva_prefetch_governor_control"] = True
+        if getattr(options, "l2_ucva_dynamic_mshr_price_control", False):
+            opts["ucva_dynamic_mshr_price_control"] = True
 
         ucva_param_map = {
             "l2_ucva_prefetch_admission_initial":
@@ -115,6 +117,18 @@ def _get_cache_opts(level, options):
                 "ucva_prefetch_governor_regret_reward",
             "l2_ucva_mshr_admission_price":
                 "ucva_mshr_admission_price",
+            "l2_ucva_dynamic_mshr_price_initial":
+                "ucva_dynamic_mshr_price_initial",
+            "l2_ucva_dynamic_mshr_price_max":
+                "ucva_dynamic_mshr_price_max",
+            "l2_ucva_dynamic_mshr_price_increase_step":
+                "ucva_dynamic_mshr_price_increase_step",
+            "l2_ucva_dynamic_mshr_price_decay_step":
+                "ucva_dynamic_mshr_price_decay_step",
+            "l2_ucva_dynamic_mshr_price_decay_interval":
+                "ucva_dynamic_mshr_price_decay_interval",
+            "l2_ucva_dynamic_mshr_price_low_watermark":
+                "ucva_dynamic_mshr_price_low_watermark",
         }
         for option_attr, cache_attr in ucva_param_map.items():
             if hasattr(options, option_attr):

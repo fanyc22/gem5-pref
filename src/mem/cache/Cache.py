@@ -230,6 +230,27 @@ class BaseCache(ClockedObject):
     ucva_mshr_admission_price = Param.Int(
         0, "Resource price charged per allocated MSHR during prefetch admission"
     )
+    ucva_dynamic_mshr_price_control = Param.Bool(
+        False, "Enable online adjustment of the UCVA MSHR resource price"
+    )
+    ucva_dynamic_mshr_price_initial = Param.Int(
+        0, "Initial dynamic component of the UCVA MSHR resource price"
+    )
+    ucva_dynamic_mshr_price_max = Param.Int(
+        16, "Maximum dynamic component of the UCVA MSHR resource price"
+    )
+    ucva_dynamic_mshr_price_increase_step = Param.Int(
+        2, "Dynamic MSHR price increase on demand-full prefetch pressure"
+    )
+    ucva_dynamic_mshr_price_decay_step = Param.Int(
+        1, "Dynamic MSHR price decrease when pressure remains low"
+    )
+    ucva_dynamic_mshr_price_decay_interval = Param.Unsigned(
+        2048, "Low-pressure MSHR occupancy samples before dynamic price decay"
+    )
+    ucva_dynamic_mshr_price_low_watermark = Param.Unsigned(
+        1, "MSHR occupancy at or below which dynamic MSHR price may decay"
+    )
 
 
 class Cache(BaseCache):
