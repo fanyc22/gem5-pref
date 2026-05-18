@@ -590,6 +590,24 @@ MSHR::extractServiceableTargets(PacketPtr pkt)
 }
 
 bool
+MSHR::hasFromCpuTarget() const
+{
+    for (const auto &target: targets) {
+        if (target.source == Target::FromCPU) {
+            return true;
+        }
+    }
+
+    for (const auto &target: deferredTargets) {
+        if (target.source == Target::FromCPU) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool
 MSHR::promoteDeferredTargets()
 {
     if (targets.empty() && deferredTargets.empty()) {

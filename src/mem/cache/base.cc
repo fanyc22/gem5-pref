@@ -399,10 +399,14 @@ BaseCache::ucvaVictimAdmissionValue(CacheBlk *blk) const
 
 bool
 BaseCache::shouldUcvaBypassAdmission(
-    PacketPtr pkt, CacheBlk *victim,
+    PacketPtr pkt, MSHR *mshr, CacheBlk *victim,
     const std::vector<CacheBlk*> &evict_blks)
 {
-    if (!ucvaAdmissionControl || !pkt || !pkt->cmd.isHWPrefetch()) {
+    if (!ucvaAdmissionControl || !isUcvaHardwarePrefetchFill(pkt, mshr)) {
+        return false;
+    }
+
+    if (mshr && mshr->hasFromCpuTarget()) {
         return false;
     }
 
@@ -423,6 +427,19 @@ BaseCache::shouldUcvaBypassAdmission(
     }
 
     return bypass;
+}
+
+bool
+BaseCache::isUcvaHardwarePrefetchFill(PacketPtr pkt, MSHR *mshr) const
+{
+    if (!pkt) {
+        return false;
+    }
+
+    const auto *target = (mshr && mshr->hasTargets()) ? mshr->getTarget() :
+        nullptr;
+    return pkt->cmd.isHWPrefetch() ||
+        (target && target->pkt && target->pkt->cmd == MemCmd::HardPFReq);
 }
 
 void
@@ -855,7 +872,7 @@ BaseCache::recvTimingResp(PacketPtr pkt)
         const bool ucva_had_old_data = blk && blk->isValid();
         const bool allocate = (writeAllocator && mshr->wasWholeLineWrite) ?
             writeAllocator->allocate() : mshr->allocOnFill();
-        blk = handleFill(pkt, blk, writebacks, allocate);
+        blk = handleFill(pkt, blk, writebacks, allocate, mshr);
         assert(blk != nullptr);
         if (!ucva_had_old_data && blk != tempBlock) {
             recordUcvaFill(pkt, blk, mshr);
@@ -1825,7 +1842,7 @@ BaseCache::maintainClusivity(bool from_cache, CacheBlk *blk)
 
 CacheBlk*
 BaseCache::handleFill(PacketPtr pkt, CacheBlk *blk, PacketList &writebacks,
-                      bool allocate)
+                      bool allocate, MSHR *mshr)
 {
     assert(pkt->isResponse());
     Addr addr = pkt->getAddr();
@@ -1843,7 +1860,7 @@ BaseCache::handleFill(PacketPtr pkt, CacheBlk *blk, PacketList &writebacks,
 
         // need to do a replacement if allocating, otherwise we stick
         // with the temporary storage
-        blk = allocate ? allocateBlock(pkt, writebacks) : nullptr;
+        blk = allocate ? allocateBlock(pkt, writebacks, mshr) : nullptr;
 
         if (!blk) {
             // No replaceable block or a mostly exclusive
@@ -1920,7 +1937,8 @@ BaseCache::handleFill(PacketPtr pkt, CacheBlk *blk, PacketList &writebacks,
 }
 
 CacheBlk*
-BaseCache::allocateBlock(const PacketPtr pkt, PacketList &writebacks)
+BaseCache::allocateBlock(const PacketPtr pkt, PacketList &writebacks,
+                         MSHR *mshr)
 {
     // Get address
     const Addr addr = pkt->getAddr();
@@ -1958,7 +1976,7 @@ BaseCache::allocateBlock(const PacketPtr pkt, PacketList &writebacks)
     if (!victim)
         return nullptr;
 
-    if (shouldUcvaBypassAdmission(pkt, victim, evict_blks)) {
+    if (shouldUcvaBypassAdmission(pkt, mshr, victim, evict_blks)) {
         DPRINTF(CacheRepl, "UCVA bypassed hardware prefetch fill for %#llx\n",
                 addr);
         return nullptr;

@@ -351,6 +351,12 @@ class MSHR : public QueueEntry, public Printable
     }
 
     /**
+     * Determine if any active or deferred target came from a CPU-side
+     * demand request.
+     */
+    bool hasFromCpuTarget() const;
+
+    /**
      * Replaces the matching packet in the Targets list with a dummy packet to
      * ensure the MSHR remains allocated until the corresponding locked write
      * arrives.

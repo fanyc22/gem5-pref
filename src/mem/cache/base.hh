@@ -788,7 +788,8 @@ class BaseCache : public ClockedObject
      * @return Pointer to the new cache block.
      */
     CacheBlk *handleFill(PacketPtr pkt, CacheBlk *blk,
-                         PacketList &writebacks, bool allocate);
+                         PacketList &writebacks, bool allocate,
+                         MSHR *mshr = nullptr);
 
     Addr ucvaBlockKey(Addr block_addr, bool is_secure) const;
     Addr ucvaBlockKey(PacketPtr pkt) const;
@@ -802,8 +803,9 @@ class BaseCache : public ClockedObject
     void recordUcvaMshrOccupancySample();
     void updateUcvaPrefetchAdmissionCounter(int delta);
     int ucvaVictimAdmissionValue(CacheBlk *blk) const;
+    bool isUcvaHardwarePrefetchFill(PacketPtr pkt, MSHR *mshr) const;
     bool shouldUcvaBypassAdmission(
-        PacketPtr pkt, CacheBlk *victim,
+        PacketPtr pkt, MSHR *mshr, CacheBlk *victim,
         const std::vector<CacheBlk*> &evict_blks);
 
     /**
@@ -818,7 +820,8 @@ class BaseCache : public ClockedObject
      * @param writebacks A list of writeback packets for the evicted blocks
      * @return the allocated block
      */
-    CacheBlk *allocateBlock(const PacketPtr pkt, PacketList &writebacks);
+    CacheBlk *allocateBlock(const PacketPtr pkt, PacketList &writebacks,
+                            MSHR *mshr = nullptr);
     /**
      * Evict a cache block.
      *
