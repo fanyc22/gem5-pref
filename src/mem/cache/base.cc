@@ -389,9 +389,11 @@ BaseCache::shouldUcvaDropPrefetchIssue(PacketPtr pkt)
     }
 
     const Addr signature = ucvaPrefetchAdmissionSignature(pkt, nullptr);
-    const int incoming_value = ucvaPrefetchAdmissionCounterFor(signature) -
-        static_cast<int>(mshrQueue.numAllocated()) *
+    const int issue_mshr_cost =
+        static_cast<int>(mshrQueue.numAllocated() + 1) *
         ucvaEffectiveMshrAdmissionPrice();
+    const int incoming_value = ucvaPrefetchAdmissionCounterFor(signature) -
+        issue_mshr_cost;
 
     if (incoming_value > ucvaPrefetchGovernorThreshold) {
         return false;
