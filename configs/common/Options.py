@@ -364,6 +364,29 @@ def addCommonOptions(parser, default_isa: Optional[ISA] = None):
                         (if not set, use the default prefetcher of
                         the selected cache)""",
     )
+    parser.add_argument(
+        "--l2-ucva-admission-control",
+        action="store_true",
+        help="enable UCVA hardware-prefetch admission/bypass control in the L2 cache",
+    )
+    parser.add_argument(
+        "--l2-ucva-prefetch-admission-initial",
+        type=int,
+        default=None,
+        help="initial UCVA hardware-prefetch admission confidence for the L2 cache",
+    )
+    parser.add_argument(
+        "--l2-ucva-prefetch-admission-threshold",
+        type=int,
+        default=None,
+        help="minimum UCVA value required to admit L2 hardware prefetch fills",
+    )
+    parser.add_argument(
+        "--l2-ucva-mshr-admission-price",
+        type=int,
+        default=None,
+        help="resource price per allocated MSHR for L2 UCVA prefetch admission",
+    )
     parser.add_argument("--checker", action="store_true")
     parser.add_argument(
         "--cpu-clock",

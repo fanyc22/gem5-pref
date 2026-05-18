@@ -169,6 +169,38 @@ class BaseCache(ClockedObject):
     # data cache.
     write_allocator = Param.WriteAllocator(NULL, "Write allocator")
 
+    ucva_admission_control = Param.Bool(
+        False,
+        "Enable UCVA Stage-4 hardware-prefetch admission/bypass control",
+    )
+    ucva_prefetch_admission_initial = Param.Int(
+        8, "Initial UCVA hardware-prefetch admission confidence"
+    )
+    ucva_prefetch_admission_counter_max = Param.Int(
+        31, "Saturating magnitude for UCVA hardware-prefetch admission confidence"
+    )
+    ucva_prefetch_admission_threshold = Param.Int(
+        0, "Minimum resource-priced value required to admit hardware prefetch fills"
+    )
+    ucva_prefetch_useful_reward = Param.Int(
+        4, "Admission confidence reward for a useful hardware-prefetched line"
+    )
+    ucva_prefetch_unused_penalty = Param.Int(
+        1, "Admission confidence penalty for an unused hardware-prefetched line"
+    )
+    ucva_demand_touched_victim_value = Param.Int(
+        12, "Admission victim value for a demand-touched line"
+    )
+    ucva_demand_fill_victim_value = Param.Int(
+        8, "Admission victim value for an untouched demand-filled line"
+    )
+    ucva_unused_prefetch_victim_value = Param.Int(
+        -4, "Admission victim value for an unused hardware-prefetched line"
+    )
+    ucva_mshr_admission_price = Param.Int(
+        0, "Resource price charged per allocated MSHR during prefetch admission"
+    )
+
 
 class Cache(BaseCache):
     type = "Cache"

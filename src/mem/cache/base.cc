@@ -65,6 +65,8 @@
 #include "params/WriteAllocator.hh"
 #include "sim/cur_tick.hh"
 
+#include <algorithm>
+
 namespace gem5
 {
 
@@ -112,6 +114,17 @@ BaseCache::BaseCache(const BaseCacheParams &p, unsigned blk_size)
       blocked(0),
       order(0),
       noTargetMSHR(nullptr),
+      ucvaPrefetchAdmissionCounter(p.ucva_prefetch_admission_initial),
+      ucvaAdmissionControl(p.ucva_admission_control),
+      ucvaPrefetchAdmissionInitial(p.ucva_prefetch_admission_initial),
+      ucvaPrefetchAdmissionCounterMax(p.ucva_prefetch_admission_counter_max),
+      ucvaPrefetchAdmissionThreshold(p.ucva_prefetch_admission_threshold),
+      ucvaPrefetchUsefulReward(p.ucva_prefetch_useful_reward),
+      ucvaPrefetchUnusedPenalty(p.ucva_prefetch_unused_penalty),
+      ucvaDemandTouchedVictimValue(p.ucva_demand_touched_victim_value),
+      ucvaDemandFillVictimValue(p.ucva_demand_fill_victim_value),
+      ucvaUnusedPrefetchVictimValue(p.ucva_unused_prefetch_victim_value),
+      ucvaMshrAdmissionPrice(p.ucva_mshr_admission_price),
       missCount(p.max_miss_count),
       addrRanges(p.addr_ranges.begin(), p.addr_ranges.end()),
       system(p.system),
@@ -155,6 +168,8 @@ BaseCache::resetStats()
 
     ucvaOutstandingPrefetchMshrs = 0;
     ucvaEvictedUnusedPrefetches.clear();
+    ucvaBypassedHardwarePrefetches.clear();
+    ucvaPrefetchAdmissionCounter = ucvaPrefetchAdmissionInitial;
     tags->forEachBlk([](CacheBlk &blk) { blk.clearUcvaMetadata(); });
     tempBlock->clearUcvaMetadata();
 }
@@ -256,6 +271,7 @@ BaseCache::recordUcvaDemandTouch(PacketPtr pkt, CacheBlk *blk)
     if (!blk->ucvaDemandTouched()) {
         if (blk->ucvaSourceClass() == CacheBlk::UcvaHardwarePrefetchFill) {
             stats.ucvaUsefulPrefetchTouches++;
+            updateUcvaPrefetchAdmissionCounter(ucvaPrefetchUsefulReward);
         }
         blk->markUcvaDemandTouched();
     }
@@ -273,6 +289,12 @@ BaseCache::recordUcvaDemandMiss(PacketPtr pkt)
     if (it != ucvaEvictedUnusedPrefetches.end()) {
         stats.ucvaUsefulPrefetchEvictedBeforeUse++;
         ucvaEvictedUnusedPrefetches.erase(it);
+    }
+
+    auto bypass_it = ucvaBypassedHardwarePrefetches.find(key);
+    if (bypass_it != ucvaBypassedHardwarePrefetches.end()) {
+        stats.ucvaDemandMissesToBypassedPrefetches++;
+        ucvaBypassedHardwarePrefetches.erase(bypass_it);
     }
 }
 
@@ -334,9 +356,73 @@ BaseCache::recordUcvaEviction(CacheBlk *blk)
             stats.ucvaUsefulPrefetchEvictions++;
         } else {
             stats.ucvaUnusedPrefetchEvictions++;
+            updateUcvaPrefetchAdmissionCounter(-ucvaPrefetchUnusedPenalty);
             ucvaEvictedUnusedPrefetches.insert(ucvaBlockKey(blk));
         }
     }
+}
+
+void
+BaseCache::updateUcvaPrefetchAdmissionCounter(int delta)
+{
+    if (delta > 0) {
+        ucvaPrefetchAdmissionCounter = std::min(
+            ucvaPrefetchAdmissionCounter + delta,
+            ucvaPrefetchAdmissionCounterMax);
+    } else if (delta < 0) {
+        ucvaPrefetchAdmissionCounter = std::max(
+            ucvaPrefetchAdmissionCounter + delta,
+            -ucvaPrefetchAdmissionCounterMax);
+    }
+}
+
+int
+BaseCache::ucvaVictimAdmissionValue(CacheBlk *blk) const
+{
+    if (!blk || !blk->isValid()) {
+        return -ucvaPrefetchAdmissionCounterMax;
+    }
+
+    if (blk->ucvaDemandTouched()) {
+        return ucvaDemandTouchedVictimValue;
+    }
+
+    switch (blk->ucvaSourceClass()) {
+      case CacheBlk::UcvaDemandFill:
+        return ucvaDemandFillVictimValue;
+      case CacheBlk::UcvaHardwarePrefetchFill:
+        return ucvaUnusedPrefetchVictimValue;
+      default:
+        return 0;
+    }
+}
+
+bool
+BaseCache::shouldUcvaBypassAdmission(
+    PacketPtr pkt, CacheBlk *victim,
+    const std::vector<CacheBlk*> &evict_blks)
+{
+    if (!ucvaAdmissionControl || !pkt || !pkt->cmd.isHWPrefetch()) {
+        return false;
+    }
+
+    if (!victim || !victim->isValid() || evict_blks.empty()) {
+        return false;
+    }
+
+    const int incoming_value = ucvaPrefetchAdmissionCounter -
+        static_cast<int>(mshrQueue.numAllocated()) * ucvaMshrAdmissionPrice;
+    const int victim_value = ucvaVictimAdmissionValue(victim);
+    const bool bypass = incoming_value <= ucvaPrefetchAdmissionThreshold ||
+        incoming_value < victim_value;
+
+    if (bypass) {
+        stats.ucvaHardwarePrefetchAdmissionBypasses++;
+        stats.ucvaHardwarePrefetchAdmissionBypassBytes += blkSize;
+        ucvaBypassedHardwarePrefetches.insert(ucvaBlockKey(pkt));
+    }
+
+    return bypass;
 }
 
 void
@@ -771,7 +857,7 @@ BaseCache::recvTimingResp(PacketPtr pkt)
             writeAllocator->allocate() : mshr->allocOnFill();
         blk = handleFill(pkt, blk, writebacks, allocate);
         assert(blk != nullptr);
-        if (!ucva_had_old_data) {
+        if (!ucva_had_old_data && blk != tempBlock) {
             recordUcvaFill(pkt, blk, mshr);
         }
         ppFill->notify(CacheAccessProbeArg(pkt, accessor));
@@ -1872,6 +1958,12 @@ BaseCache::allocateBlock(const PacketPtr pkt, PacketList &writebacks)
     if (!victim)
         return nullptr;
 
+    if (shouldUcvaBypassAdmission(pkt, victim, evict_blks)) {
+        DPRINTF(CacheRepl, "UCVA bypassed hardware prefetch fill for %#llx\n",
+                addr);
+        return nullptr;
+    }
+
     // Print victim block's information
     DPRINTF(CacheRepl, "Replacement victim: %s\n", victim->print());
 
@@ -2540,6 +2632,12 @@ BaseCache::CacheStats::CacheStats(BaseCache &c)
              "UCVA diagnostic demand MSHR full events while prefetch MSHRs existed"),
     ADD_STAT(ucvaPrefetchMshrSquashes, statistics::units::Count::get(),
              "UCVA diagnostic prefetch MSHRs squashed before memory service"),
+    ADD_STAT(ucvaHardwarePrefetchAdmissionBypasses, statistics::units::Count::get(),
+             "UCVA diagnostic hardware prefetch fills bypassed at admission"),
+    ADD_STAT(ucvaHardwarePrefetchAdmissionBypassBytes, statistics::units::Byte::get(),
+             "UCVA diagnostic bytes bypassed at hardware prefetch admission"),
+    ADD_STAT(ucvaDemandMissesToBypassedPrefetches, statistics::units::Count::get(),
+             "UCVA diagnostic demand misses to previously bypassed hardware prefetches"),
     ADD_STAT(ucvaMshrOccupancySamples, statistics::units::Count::get(),
              "UCVA diagnostic MSHR occupancy samples"),
     ADD_STAT(ucvaMshrOccupancyTotal, statistics::units::Count::get(),

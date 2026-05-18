@@ -88,6 +88,24 @@ def _get_cache_opts(level, options):
         if replacement_policy is not None:
             opts["replacement_policy"] = replacement_policy
 
+    if level == "l2":
+        if getattr(options, "l2_ucva_admission_control", False):
+            opts["ucva_admission_control"] = True
+
+        ucva_param_map = {
+            "l2_ucva_prefetch_admission_initial":
+                "ucva_prefetch_admission_initial",
+            "l2_ucva_prefetch_admission_threshold":
+                "ucva_prefetch_admission_threshold",
+            "l2_ucva_mshr_admission_price":
+                "ucva_mshr_admission_price",
+        }
+        for option_attr, cache_attr in ucva_param_map.items():
+            if hasattr(options, option_attr):
+                value = getattr(options, option_attr)
+                if value is not None:
+                    opts[cache_attr] = value
+
     return opts
 
 

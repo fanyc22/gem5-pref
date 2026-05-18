@@ -800,6 +800,11 @@ class BaseCache : public ClockedObject
     void recordUcvaMshrAllocation(PacketPtr pkt);
     void recordUcvaMshrDeallocation(MSHR *mshr);
     void recordUcvaMshrOccupancySample();
+    void updateUcvaPrefetchAdmissionCounter(int delta);
+    int ucvaVictimAdmissionValue(CacheBlk *blk) const;
+    bool shouldUcvaBypassAdmission(
+        PacketPtr pkt, CacheBlk *victim,
+        const std::vector<CacheBlk*> &evict_blks);
 
     /**
      * Allocate a new block and perform any necessary writebacks
@@ -992,6 +997,42 @@ class BaseCache : public ClockedObject
 
     /** Diagnostic set of unused prefetched lines that were evicted. */
     std::unordered_set<Addr> ucvaEvictedUnusedPrefetches;
+
+    /** Diagnostic set of hardware prefetch fills bypassed by UCVA. */
+    std::unordered_set<Addr> ucvaBypassedHardwarePrefetches;
+
+    /** Online admission confidence for hardware prefetch fills. */
+    int ucvaPrefetchAdmissionCounter;
+
+    /** Enable the Stage-4 UCVA hardware-prefetch admission policy. */
+    const bool ucvaAdmissionControl;
+
+    /** Initial value for the hardware-prefetch admission counter. */
+    const int ucvaPrefetchAdmissionInitial;
+
+    /** Saturating maximum for the hardware-prefetch admission counter. */
+    const int ucvaPrefetchAdmissionCounterMax;
+
+    /** Minimum incoming value required to admit a hardware prefetch fill. */
+    const int ucvaPrefetchAdmissionThreshold;
+
+    /** Counter reward on first demand touch of a hardware-prefetched line. */
+    const int ucvaPrefetchUsefulReward;
+
+    /** Counter penalty when a hardware-prefetched line is evicted unused. */
+    const int ucvaPrefetchUnusedPenalty;
+
+    /** Victim value for a demand-touched line in admission comparison. */
+    const int ucvaDemandTouchedVictimValue;
+
+    /** Victim value for an untouched demand fill in admission comparison. */
+    const int ucvaDemandFillVictimValue;
+
+    /** Victim value for an unused hardware prefetch in admission comparison. */
+    const int ucvaUnusedPrefetchVictimValue;
+
+    /** Resource price charged per currently allocated MSHR. */
+    const int ucvaMshrAdmissionPrice;
 
     /** The number of misses to trigger an exit event. */
     Counter missCount;
@@ -1189,6 +1230,12 @@ class BaseCache : public ClockedObject
         statistics::Scalar ucvaDemandMshrFullWithPrefetch;
         /** UCVA diagnostic: prefetch MSHRs squashed before memory service. */
         statistics::Scalar ucvaPrefetchMshrSquashes;
+        /** UCVA diagnostic: hardware prefetch fills bypassed at admission. */
+        statistics::Scalar ucvaHardwarePrefetchAdmissionBypasses;
+        /** UCVA diagnostic: bytes bypassed at hardware prefetch admission. */
+        statistics::Scalar ucvaHardwarePrefetchAdmissionBypassBytes;
+        /** UCVA diagnostic: demand misses to previously bypassed prefetches. */
+        statistics::Scalar ucvaDemandMissesToBypassedPrefetches;
         /** UCVA diagnostic: MSHR occupancy samples. */
         statistics::Scalar ucvaMshrOccupancySamples;
         /** UCVA diagnostic: sum of sampled MSHR occupancy. */
